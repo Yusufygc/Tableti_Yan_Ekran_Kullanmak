@@ -147,3 +147,60 @@ def test_project_service_reapplies_mode_preset_over_stale_saved_values() -> None
         preset_fps,
         preset_scale,
     )
+
+
+def test_stream_server_idle_timeout_fires_and_cancels_on_reconnect() -> None:
+    async def _run() -> None:
+        timeouts: list[int] = []
+        cfg = app_settings.AppSettings(monitor_index=3, host="127.0.0.1", port=8765, target_fps=60)
+        srv = stream_server.StreamServer(
+            settings=cfg,
+            capturer=screen_capture.ScreenCapturer(grabber=_FakeGrabber()),
+            injector=input_injector.TouchInputInjector(sender=lambda _cmd: None, enabled=True),
+            topology_provider=_fake_topology,
+            on_idle_timeout=lambda: timeouts.append(1),
+            idle_disconnect_sec=0.06,
+        )
+
+        async with TestServer(srv.create_app()) as test_srv, TestClient(test_srv) as client:
+            # İstemci ayrılıp süresi içinde yeniden bağlanırsa zaman aşımı iptal edilmeli
+            ws1 = await client.ws_connect("/ws")
+            await ws1.receive(timeout=2.0)
+            await ws1.close()
+            await asyncio.sleep(0.01)
+
+            ws2 = await client.ws_connect("/ws")
+            await ws2.receive(timeout=2.0)
+            await asyncio.sleep(0.10)
+            assert timeouts == []
+
+            # Son istemci tamamen ayrıldıktan sonra idle_disconnect_sec sonunda tetiklenmeli
+            await ws2.close()
+            for _ in range(20):
+                if timeouts:
+                    break
+                await asyncio.sleep(0.02)
+            assert len(timeouts) == 1
+
+    asyncio.run(_run())
+
+
+def test_project_service_stop_streaming_disables_active_virtual_display(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(display_manager, "is_virtual_display_active", lambda: True)
+    monkeypatch.setattr(
+        display_manager,
+        "disconnect_virtual_display_windows",
+        lambda **_kwargs: calls.append("disabled") or True,
+    )
+
+    svc = project_service.ProjectService(
+        capturer=screen_capture.ScreenCapturer(grabber=_FakeGrabber()),
+        injector=input_injector.TouchInputInjector(sender=lambda _cmd: None, enabled=True),
+    )
+
+    svc.stop_streaming(disable_virtual_display=False)
+    assert calls == []
+
+    svc.stop_streaming()
+    assert calls == ["disabled"]

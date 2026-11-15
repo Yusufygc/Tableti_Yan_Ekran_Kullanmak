@@ -58,9 +58,9 @@ def run_cli(service: ProjectService) -> int:
         while not stop_requested:
             time.sleep(0.5)
     finally:
-        service.stop_streaming()
+        service.stop_streaming(disable_virtual_display=True)
         service.remove_usb_tunnel()
-        print("\n[KAPATILDI] Yayın ve USB tüneli temizlendi.")
+        print("\n[KAPATILDI] Yayın, sanal ekran ve USB tüneli temizlendi.")
     return 0
 
 

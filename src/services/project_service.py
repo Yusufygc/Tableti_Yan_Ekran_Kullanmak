@@ -33,6 +33,7 @@ class ServiceRuntimeSnapshot:
     topology_warning: str | None
     mode: str
     touch_enabled: bool
+    is_virtual_display_active: bool = False
 
 
 class ProjectService:
@@ -79,6 +80,18 @@ class ProjectService:
     def install_virtual_display(self) -> bool:
         """3. Sanal Ekran (VDD) sürücüsünü kurup etkinleştirir."""
         return display_manager.install_virtual_display_windows()
+
+    def is_virtual_display_active(self) -> bool:
+        """3. Sanal Ekranın (VDD) şu an masaüstüne bağlı olup olmadığını döndürür."""
+        return display_manager.is_virtual_display_active()
+
+    def remove_virtual_display(self) -> bool:
+        """3. Sanal Ekranı (VDD) devre dışı bırakır veya kaldırır."""
+        return display_manager.disconnect_virtual_display_windows()
+
+    def ensure_virtual_display(self) -> bool:
+        """3. Sanal Ekran kapalıysa etkinleştirir (gerekirse kurar)."""
+        return display_manager.ensure_virtual_display_windows()
 
     def list_usb_devices(self) -> list[adb_manager.AdbDevice]:
         """USB üzerinden bağlı Android cihazları döndürür."""
@@ -142,6 +155,7 @@ class ProjectService:
                     settings=self._settings,
                     capturer=self._capturer,
                     injector=self._injector,
+                    on_idle_timeout=self._on_server_idle_timeout,
                 )
                 try:
                     loop.run_until_complete(self._server.start())
@@ -165,17 +179,27 @@ class ProjectService:
 
             return f"http://{self._settings.host}:{self._settings.port}"
 
-    def stop_streaming(self) -> None:
-        """Arka planda çalışan yayın sunucusunu güvenli şekilde durdurur."""
+    def _on_server_idle_timeout(self) -> None:
+        """Tablet bağlantısı kesilip boşta kalınca yayın ve sanal ekranı arka planda kapatır."""
+
+        def _auto_cleanup() -> None:
+            self.stop_streaming(disable_virtual_display=True)
+            self.remove_usb_tunnel()
+
+        threading.Thread(target=_auto_cleanup, name="TabScreenIdleCleanup", daemon=True).start()
+
+    def stop_streaming(self, disable_virtual_display: bool = True) -> None:
+        """Arka planda çalışan yayın sunucusunu güvenli şekilde durdurur ve sanal ekranı kapatır."""
         with self._lock:
-            if not self.is_running or self._loop is None:
-                return
-            self._loop.call_soon_threadsafe(self._loop.stop)
-            if self._thread is not None:
-                self._thread.join(timeout=5.0)
+            if self.is_running and self._loop is not None:
+                self._loop.call_soon_threadsafe(self._loop.stop)
+                if self._thread is not None:
+                    self._thread.join(timeout=5.0)
             self._thread = None
             self._loop = None
             self._server = None
+        if disable_virtual_display and display_manager.is_virtual_display_active():
+            display_manager.disconnect_virtual_display_windows()
 
     # --- Uygulama içi güncelleme (arayüz yalnızca bu cepheyi kullanır) ---
 
@@ -233,4 +257,5 @@ class ProjectService:
             topology_warning=topo.warning_message,
             mode=self._settings.mode,
             touch_enabled=self._injector.enabled,
+            is_virtual_display_active=self.is_virtual_display_active(),
         )

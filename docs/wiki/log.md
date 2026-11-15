@@ -2,6 +2,19 @@
 
 Bu sayfa [[index]] kapsamında projede yapılan tüm önemli değişiklikleri en yeni kayıt en üstte olacak şekilde listeler. Kurallar için [[rules]] sayfasına bakın.
 
+## [2026-11-15] REVIEW | Kurulu TabScreenUSB Kopyası, 2-Ekran VDD Topolojisi ve DisplayConfig Yedek Yolu Güncellendi
+- **Belirti:** Kullanıcı masaüstündeki kurulu `TabScreenUSB.exe` (`AppData\Local\Programs\TabScreenUSB`) sürümünü çalıştırdığı için önceki `_internal` paketinde `"3. Sanal Ekranı Kapat (VDD)"` düğmesi görünmüyordu; ayrıca harici monitör söküldüğünde (1 fiziksel + 1 sanal ekran = 2 ekran) arayüz sanal ekranı aktifken yanıltıcı biçimde *"VDD etkinleştirilmeli"* uyarısı gösteriyordu.
+- **Çekirdek (`src/core/display_manager.py`):** `_DISPLAYCONFIG_MODE_INFO` yapısı 64-bit hizalama için `c_uint64 * 8` ile düzeltildi; `_disable_vdd_via_display_config()` `_SDC_SAVE_TO_DATABASE` olmadan yeniden deneme yapar ve `remaining_active == 1` durumunda UAC istemeden `DisplaySwitch.exe /internal` yedeğini dener.
+- **Arayüz (`src/ui/controller_app.py`, `src/ui/qml/Main.qml`):** 2 ekranlı kurulumda VDD aktifken son ekran `"Tablet / Sanal Ekran"` olarak etiketlenir ve yeşil `"Sanal ekran (VDD) aktif!"` mesajı gösterilir.
+- **Paket ve Kurulu Uygulama:** Sabit `TabScreenUSB.exe` (`packaging/launcher.sha256` = `ea66a397…2fe3`) değiştirilmeden `src/*.py` dosyaları `.pyc` olarak derlenip `Main.qml` ve `.bat` dosyalarıyla hem `dist/TabScreenUSB/_internal` hem kurulu `AppData\Local\Programs\TabScreenUSB\_internal` altına aktarıldı; `TabScreenUSB-Setup-0.1.1.exe` güncellendi. `test_ui_contrast.py` 2 ekran + aktif VDD testini doğrular.
+
+## [2026-11-15] UPDATE | Sanal 3. Ekran Kullanılmadığında Otomatik Kapatılıyor
+- **Neden:** Tablet bağlantısı kesildikten veya yayın/uygulama kapatıldıktan sonra açık kalan `VDD by MTT` sanal ekranı, fare imlecinin görünmeyen ekrana kaçmasına ve tek ekranlı laptop modunda çoklu-DPI yan etkilerine yol açıyordu.
+- **Çekirdek (`src/core/display_manager.py`):** `is_virtual_display_active()`, `_disable_vdd_via_display_config()` (`SetDisplayConfig` ile UAC istemeden yalnızca `VDD by MTT` yolunu kapatma), `remove_virtual_display_windows()`, `disconnect_virtual_display_windows()` ve `ensure_virtual_display_windows()` eklendi.
+- **Sunucu & Servis (`src/services/stream_server.py`, `src/services/project_service.py`):** `StreamServer` son tablet istemcisi ayrıldıktan 30 sn sonra yeniden bağlantı gelmezse `on_idle_timeout` tetikler; `ProjectService.stop_streaming()` ve `_on_server_idle_timeout()` sanal ekranı otomatik kapatır.
+- **Arayüz & CLI (`src/ui/controller_app.py`, `src/ui/qml/Main.qml`, `src/app.py`):** Yayın durdurulurken, pencere kapatılırken (`shutdown`) veya CLI'dan çıkılırken sanal ekran kapatılır; yayın başlatılırken kapalıysa otomatik açılır; arayüz düğmesi duruma göre "3. Sanal Ekranı Kur / Kapat (VDD)" olarak güncellendi.
+- **Doğrulama:** `tests/conftest.py` sanal ekran sürücüsünden yalıtıldı; `test_core_modules.py` ve `test_stream_service.py` içine yeni birim testleri eklendi. [[decisions]] Karar 9 ve [[architecture]] güncellendi.
+
 ## [2026-10-18] INGEST | İlk Release v0.1.0 Yayınlandı
 - `main` `feb2be1`'e itildi (CI yeşil); yayınlanmamış `v0.1.0` etiketi (eski `7ee586d`'den) `feb2be1`'e taşınıp zorla itildi (Release yoktu, kimse tüketmemişti). Release iş akışı geçti: etiket/sürüm denetimi, ruff, pytest, Inno, **exe özet kapısı** ("Kararlı exe özeti onaylananla aynı: `ea66a397…2fe3`"), `gh release create`.
 - Çıktı: `TabScreenUSB-Setup-0.1.0.exe` (46,9 MB, digest `43b7849f…950f`) ve `.sha256`; ön sürüm/taslak değil. Güncelleme sistemi yayını `releases/latest` üzerinden görür ([[guncelleme-sistemi]]).

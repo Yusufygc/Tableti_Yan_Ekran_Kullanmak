@@ -79,6 +79,9 @@ class ControllerViewModel(QObject):
         self._monitors_model: list[dict[str, object]] = []
         self._selected_monitor_index: int = self.service.settings.monitor_index
         self._is_third_screen_ready: bool = False
+        self._is_virtual_display_active: bool = False
+        self._was_running: bool = False
+        self._manual_stopping: bool = False
         self._topology_message: str = ""
         self._adb_status_text: str = "USB ADB tüneli henüz kurulmadı."
         self._status_text: str = f"Hazır — USB üzerinden http://{self.service.settings.host}:{self.service.settings.port}"
@@ -103,6 +106,10 @@ class ControllerViewModel(QObject):
     @Property(bool, notify=topologyChanged)
     def isThirdScreenReady(self) -> bool:
         return self._is_third_screen_ready
+
+    @Property(bool, notify=topologyChanged)
+    def isVirtualDisplayActive(self) -> bool:
+        return self._is_virtual_display_active
 
     @Property(str, notify=topologyChanged)
     def topologyMessage(self) -> str:
@@ -150,7 +157,11 @@ class ControllerViewModel(QObject):
                 self._status_text = stream_msg
             else:
                 self._status_text = message
+            self.refreshTopology()
         else:
+            if task_name == "stream_stop":
+                self._manual_stopping = False
+                self._was_running = False
             self._status_text = message
             self.refreshTopology()
 
@@ -162,14 +173,18 @@ class ControllerViewModel(QObject):
         snap: ServiceRuntimeSnapshot = self.service.get_snapshot()
         self._selected_monitor_index = snap.selected_monitor.index
         self._is_third_screen_ready = snap.is_third_screen_ready
+        self._is_virtual_display_active = snap.is_virtual_display_active
 
         items: list[dict[str, object]] = []
         for mon in snap.monitors:
-            role_txt = (
-                "Ana Ekran"
-                if mon.is_primary
-                else ("Tablet / 3. Ekran" if mon.index == 3 else f"{mon.index}. Ekran")
-            )
+            if mon.is_primary:
+                role_txt = "Ana Ekran"
+            elif mon.index == 3:
+                role_txt = "Tablet / 3. Ekran"
+            elif snap.is_virtual_display_active and mon.index == len(snap.monitors):
+                role_txt = "Tablet / Sanal Ekran"
+            else:
+                role_txt = f"{mon.index}. Ekran"
             items.append(
                 {
                     "index": mon.index,
@@ -184,6 +199,11 @@ class ControllerViewModel(QObject):
         if snap.is_third_screen_ready:
             self._topology_message = (
                 f"3 ekranlı dizilim aktif! Seçili ekran: Ekran {snap.selected_monitor.index} "
+                f"({snap.selected_monitor.width}x{snap.selected_monitor.height})"
+            )
+        elif snap.is_virtual_display_active and len(snap.monitors) >= 2:
+            self._topology_message = (
+                f"Sanal ekran (VDD) aktif! Seçili ekran: Ekran {snap.selected_monitor.index} "
                 f"({snap.selected_monitor.width}x{snap.selected_monitor.height})"
             )
         else:
@@ -232,6 +252,18 @@ class ControllerViewModel(QObject):
         self._start_worker("vdd", _job)
 
     @Slot()
+    def removeVirtualDisplay(self) -> None:
+        self._status_text = "3. Sanal Ekran (VDD) kapatılıyor..."
+        self.statusChanged.emit()
+
+        def _job() -> tuple[bool, str]:
+            ok = self.service.remove_virtual_display()
+            msg = "3. Sanal Ekran kapatıldı." if ok else "3. Sanal Ekran kapatılamadı."
+            return ok, msg
+
+        self._start_worker("vdd_remove", _job)
+
+    @Slot()
     def setupUsbTunnel(self) -> None:
         self._adb_status_text = "USB ADB cihazı ve tünel kontrol ediliyor..."
         self.statusChanged.emit()
@@ -245,16 +277,26 @@ class ControllerViewModel(QObject):
     @Slot()
     def toggleStreaming(self) -> None:
         if self.service.is_running:
-            self.service.stop_streaming()
-            self._status_text = "Yayın durduruldu."
+            self._manual_stopping = True
+            self._was_running = False
+            self._status_text = "Yayın durduruluyor ve 3. sanal ekran kapatılıyor..."
             self.statusChanged.emit()
-            self._update_live_metrics()
+
+            def _stop_job() -> tuple[bool, str]:
+                self.service.stop_streaming(disable_virtual_display=True)
+                self.service.remove_usb_tunnel()
+                return True, "Yayın durduruldu ve 3. sanal ekran kapatıldı."
+
+            self._start_worker("stream_stop", _stop_job)
             return
 
+        self._manual_stopping = False
         self._status_text = "Yayın sunucusu başlatılıyor..."
         self.statusChanged.emit()
 
         def _job() -> tuple[bool, str]:
+            if not self.service.get_topology().is_third_screen_ready and not self.service.is_virtual_display_active():
+                self.service.ensure_virtual_display()
             tunnel_res = self.service.setup_usb_tunnel()
             url = self.service.start_streaming()
             if tunnel_res.success:
@@ -270,6 +312,15 @@ class ControllerViewModel(QObject):
     @Slot()
     def _update_live_metrics(self) -> None:
         snap = self.service.get_snapshot()
+        if snap.is_running:
+            if not self._manual_stopping:
+                self._was_running = True
+        elif self._was_running and not self._manual_stopping:
+            self._was_running = False
+            self.refreshTopology()
+            self._status_text = "Tablet bağlantısı kesildiği için yayın ve 3. sanal ekran otomatik kapatıldı."
+            self.statusChanged.emit()
+
         state_str = "Yayın Aktif" if snap.is_running else "Beklemede"
         self._live_metrics_text = (
             f"Durum: {state_str} · Bağlı Tablet: {snap.connected_clients} · "
@@ -282,7 +333,9 @@ class ControllerViewModel(QObject):
             if worker.isRunning():
                 worker.wait(1500)
         if self.service.is_running:
-            self.service.stop_streaming()
+            self.service.stop_streaming(disable_virtual_display=True)
+        elif self.service.is_virtual_display_active():
+            self.service.remove_virtual_display()
         self.service.remove_usb_tunnel()
 
 

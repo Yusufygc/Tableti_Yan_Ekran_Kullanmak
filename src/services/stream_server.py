@@ -8,7 +8,7 @@ import json
 import logging
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 from aiohttp import WSMsgType, web
@@ -109,6 +109,8 @@ class StreamServer:
         injector: TouchInputInjector | None = None,
         topology_provider: Any = inspect_topology,
         static_dir: Path | None = None,
+        on_idle_timeout: Callable[[], None] | None = None,
+        idle_disconnect_sec: float = 30.0,
     ) -> None:
         validate_loopback_host(settings.host)
         self.settings = settings
@@ -116,11 +118,14 @@ class StreamServer:
         self.injector = injector or TouchInputInjector(enabled=settings.touch_enabled)
         self._topology_provider = topology_provider
         self.static_dir = static_dir or default_static_dir()
+        self._on_idle_timeout = on_idle_timeout
+        self._idle_disconnect_sec = max(0.0, float(idle_disconnect_sec))
 
         self._clients: set[web.WebSocketResponse] = set()
         self._frames_sent: int = 0
         self._last_fps: float = 0.0
         self._stream_task: asyncio.Task[None] | None = None
+        self._idle_shutdown_task: asyncio.Task[None] | None = None
         self._runner: web.AppRunner | None = None
         self._site: web.TCPSite | None = None
         self._stopping = False
@@ -168,8 +173,35 @@ class StreamServer:
         app.on_cleanup.append(self._on_cleanup)
         return app
 
+    def _cancel_idle_shutdown(self) -> None:
+        if self._idle_shutdown_task is not None and not self._idle_shutdown_task.done():
+            self._idle_shutdown_task.cancel()
+        self._idle_shutdown_task = None
+
+    def _schedule_idle_shutdown(self) -> None:
+        self._cancel_idle_shutdown()
+        if self._on_idle_timeout is None or self._stopping:
+            return
+
+        async def _wait_and_notify() -> None:
+            try:
+                if self._idle_disconnect_sec > 0:
+                    await asyncio.sleep(self._idle_disconnect_sec)
+                if self._stopping or self._clients or self._on_idle_timeout is None:
+                    return
+                logger.info(
+                    "Tablet bağlantısı %.1f sn boyunca kapalı kaldı; otomatik kapanma tetikleniyor.",
+                    self._idle_disconnect_sec,
+                )
+                self._on_idle_timeout()
+            except asyncio.CancelledError:
+                logger.debug("Boşta otomatik kapanma zamanlayıcısı iptal edildi.")
+
+        self._idle_shutdown_task = asyncio.create_task(_wait_and_notify())
+
     async def _on_cleanup(self, _app: web.Application) -> None:
         self._stopping = True
+        self._cancel_idle_shutdown()
         if self._stream_task and not self._stream_task.done():
             self._stream_task.cancel()
         for ws in list(self._clients):
@@ -220,6 +252,7 @@ class StreamServer:
     async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse(max_msg_size=4 * 1024 * 1024, heartbeat=15.0)
         await ws.prepare(request)
+        self._cancel_idle_shutdown()
 
         for old_ws in list(self._clients):
             self._clients.discard(old_ws)
@@ -243,6 +276,8 @@ class StreamServer:
         finally:
             self._clients.discard(ws)
             logger.info("Tablet istemcisi ayrıldı (kalan istemci: %d)", len(self._clients))
+            if not self._clients and not self._stopping and self._on_idle_timeout is not None:
+                self._schedule_idle_shutdown()
 
         return ws
 

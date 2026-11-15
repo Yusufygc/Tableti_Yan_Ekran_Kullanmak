@@ -13,13 +13,13 @@ Kod tabanı [[rules]] uyarınca sıkı bir şekilde 3 katmana ayrılmıştır (`
 - **`src/core/` (Alt Katman):**
   - `logging_config.py`: `RotatingFileHandler` (1 MB × 3) ve yakalanmayan istisna kancaları (`sys.excepthook`, `threading.excepthook`).
   - `app_settings.py`: Kullanıcı tercihlerinin (seçili ekran indeksi, port, JPEG kalitesi, FPS hedefi, dokunmatik durumu) UTF-8 JSON olarak saklanması.
-  - `display_manager.py`: Windows üzerindeki tüm ekranların (1, 2, 3) koordinat ve boyutlarının tespiti.
+  - `display_manager.py`: Windows üzerindeki tüm ekranların (1, 2, 3) koordinat ve boyutlarının tespiti; `is_virtual_display_active`, `disconnect_virtual_display_windows` (`SetDisplayConfig` ile UAC'siz kapatma + `3_ekran_kaldir.bat` geri dönüşü) ve `ensure_virtual_display_windows` ile 3. sanal ekran yaşam döngüsü yönetimi.
   - `adb_manager.py`: USB ile bağlı Android cihazın doğrulanması ve `adb reverse tcp:8765 tcp:8765` tünelinin yönetimi.
   - `screen_capture.py`: Seçili ekranın yakalanması, kare farkı (delta) tespiti ve JPEG sıkıştırması.
   - `input_injector.py`: Normalize edilmiş `(x, y)` dokunmatik olaylarının 3. ekranın sanal masaüstü koordinatlarına Win32 `SendInput` ile enjekte edilmesi.
 - **`src/services/` (Orta Katman):**
-  - `stream_server.py`: `127.0.0.1` üzerinde çalışan Binary WebSocket akış ve dokunmatik alıcı sunucusu.
-  - `project_service.py`: Tüm alt servisleri tek bir cephede (Facade) birleştiren ana servis.
+  - `stream_server.py`: `127.0.0.1` üzerinde çalışan Binary WebSocket akış ve dokunmatik alıcı sunucusu; son istemci ayrılıp `idle_disconnect_sec` (varsayılan 30 sn) boyunca geri dönmezse `on_idle_timeout` geri çağrısını tetikler.
+  - `project_service.py`: Tüm alt servisleri tek bir cephede (Facade) birleştiren ana servis; yayın durdurulduğunda, uygulama kapandığında veya tablet boşta koptuğunda 3. sanal ekranı otomatik kapatır.
 - **`src/ui/` (Üst Katman):**
   - `client_assets/`: Android tablette tam ekran çalışan HTML5 Canvas + Pointer Events istemcisi.
   - `controller_app.py`: PySide6 `ControllerViewModel(QObject)` reaktif veri köprüsü ve ağır işlemleri UI thread dışında yürüten `_BackgroundTaskWorker(QThread)` sarmalayıcısı.

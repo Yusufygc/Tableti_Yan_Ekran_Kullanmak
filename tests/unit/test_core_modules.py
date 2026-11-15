@@ -124,3 +124,83 @@ def test_adb_manager_tunnel_success_and_unauthorized_failure() -> None:
     status_unauth = mgr_unauth.setup_reverse_tunnel(port=8765)
     assert status_unauth.success is False
     assert "unauthorized" in status_unauth.message
+
+
+def test_remove_and_disconnect_virtual_display_windows() -> None:
+    commands: list[list[str]] = []
+
+    def fake_runner_ok(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    def fake_runner_fail(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="hata")
+
+    assert display_manager.remove_virtual_display_windows(runner=fake_runner_ok) is True
+    assert any("3_ekran_kaldir.bat" in part for part in commands[-1])
+    assert display_manager.remove_virtual_display_windows(runner=fake_runner_fail) is False
+
+    # Sanal ekran zaten kapalıysa hiçbir araç çağrılmadan True dönmeli
+    commands.clear()
+    assert (
+        display_manager.disconnect_virtual_display_windows(
+            runner=fake_runner_ok,
+            active_checker=lambda: False,
+            config_disabler=lambda: (_ for _ in ()).throw(AssertionError("çağrılmamalı")),
+        )
+        is True
+    )
+
+    # DisplayConfig yolu başarılıysa kaldırma betiğine düşmemeli
+    states = iter([True, False])
+    assert (
+        display_manager.disconnect_virtual_display_windows(
+            runner=fake_runner_ok,
+            active_checker=lambda: next(states),
+            config_disabler=lambda: True,
+        )
+        is True
+    )
+    assert commands == []
+
+    # DisplayConfig başarısız olursa 3_ekran_kaldir.bat geri dönüşüne geçmeli
+    assert (
+        display_manager.disconnect_virtual_display_windows(
+            runner=fake_runner_ok,
+            active_checker=lambda: True,
+            config_disabler=lambda: False,
+        )
+        is True
+    )
+    assert len(commands) == 1
+
+
+def test_ensure_virtual_display_windows_prefers_extend_before_install() -> None:
+    commands: list[list[str]] = []
+
+    def fake_runner(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        commands.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    # Zaten aktifken hiçbir komut çalıştırmamalı
+    assert display_manager.ensure_virtual_display_windows(runner=fake_runner, active_checker=lambda: True) is True
+    assert commands == []
+
+    # Extend sonrası aktif olursa kurulum betiğine düşmemeli
+    states_after_extend = iter([False, True])
+    assert (
+        display_manager.ensure_virtual_display_windows(
+            runner=fake_runner,
+            active_checker=lambda: next(states_after_extend),
+        )
+        is True
+    )
+    assert len(commands) == 1
+    assert any("DisplaySwitch.exe" in part for part in commands[0])
+
+    # Extend yetmezse 3_ekran_kur.bat çalıştırılmalı
+    commands.clear()
+    assert display_manager.ensure_virtual_display_windows(runner=fake_runner, active_checker=lambda: False) is True
+    assert len(commands) == 2
+    assert any("3_ekran_kur.bat" in part for part in commands[1])

@@ -351,10 +351,18 @@ ApplicationWindow {
 
                         ActionButton {
                             objectName: "installVddButton"
-                            text: "3. Sanal Ekranı Kur (VDD)"
-                            primary: true
+                            text: (viewModel && viewModel.isVirtualDisplayActive) ? "3. Sanal Ekranı Kapat (VDD)" : "3. Sanal Ekranı Kur (VDD)"
+                            primary: !(viewModel && viewModel.isVirtualDisplayActive)
+                            warningStyle: (viewModel && viewModel.isVirtualDisplayActive)
                             boldText: true
-                            onActivated: if (viewModel) viewModel.installVirtualDisplay()
+                            onActivated: {
+                                if (!viewModel) return
+                                if (viewModel.isVirtualDisplayActive) {
+                                    viewModel.removeVirtualDisplay()
+                                } else {
+                                    viewModel.installVirtualDisplay()
+                                }
+                            }
                         }
                     }
 
@@ -363,7 +371,7 @@ ApplicationWindow {
                         text: viewModel ? viewModel.topologyMessage : ""
                         font.family: "Segoe UI"
                         font.pixelSize: 13
-                        color: (viewModel && viewModel.isThirdScreenReady) ? "#4ADE80" : "#FBBF24"
+                        color: (viewModel && (viewModel.isThirdScreenReady || viewModel.isVirtualDisplayActive)) ? "#4ADE80" : "#FBBF24"
                         wrapMode: Text.WordWrap
                     }
                 }

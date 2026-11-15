@@ -17,7 +17,7 @@ if sys.platform == "win32" and Path("C:/Windows/Fonts").is_dir():
 @pytest.fixture(autouse=True)
 def isolated_app_environment(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
     """Ayar dosyası ve log klasörünü her test için geçici klasöre yönlendirir."""
-    from src.core import app_settings, logging_config
+    from src.core import app_settings, display_manager, logging_config
 
     base_dir = tmp_path_factory.mktemp("kullanici_verisi")
     logs_folder = base_dir / "logs"
@@ -25,6 +25,9 @@ def isolated_app_environment(tmp_path_factory: pytest.TempPathFactory, monkeypat
 
     monkeypatch.setattr(logging_config, "log_dir", lambda: logs_folder)
     monkeypatch.setattr(app_settings, "settings_path", lambda: settings_file)
+    # Testler gerçek Windows sanal ekran sürücüsüne dokunmasın
+    monkeypatch.setattr(display_manager, "is_virtual_display_active", lambda: False)
+    monkeypatch.setattr(display_manager, "_disable_vdd_via_display_config", lambda: False)
     # Güncelleme tercihleri ve diğer kullanıcı verisi de geçici klasöre gider; testler ağa güncelleme sorgusu atmaz
     monkeypatch.setenv("TABSCREEN_USB_HOME", str(base_dir))
     monkeypatch.setenv("TABSCREEN_NO_UPDATE_CHECK", "1")

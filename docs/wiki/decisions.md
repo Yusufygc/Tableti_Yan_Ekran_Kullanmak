@@ -48,3 +48,9 @@ Bu sayfa projede alınan teknik kararları, gerekçelerini ve reddedilen seçene
 - **Reddedilenler:** her sürümde yeni exe; kendi kendini kuran tek exe; yeniden açma için ek PowerShell/exe (yeni engel riski); SAC'ı kapatma önerisi; kod imzalama/SignPath (kapsam dışı).
 - **Bilinen sınır:** SAC'lı makinede açılma ve CI özetinin yerelle eşitliği ilk Release'te elle doğrulanacak ([[surum-yayinlama]]); özet GitHub'dan geldiği için GitHub hesabı ele geçirilirse sahte güncelleme yayınlanabilir ([[guncelleme-sistemi]]).
 - İlgili: [[roadmap]], [[log]].
+
+## Karar 9: Kullanılmadığında Sanal 3. Ekranın (`VDD by MTT`) Otomatik Kapatılması
+- **Seçilen:** Yayın durdurulduğunda, uygulama kapatıldığında (`shutdown` / CLI `finally`) veya son tablet istemcisi ayrılıp 30 saniye boyunca yeniden bağlanmadığında (`StreamServer` `idle_disconnect_sec`), `disconnect_virtual_display_windows()` önce UAC istemeden Windows `SetDisplayConfig` CCD API ile yalnızca `VDD by MTT` yolunu devre dışı bırakır; başarısız olursa `3_ekran_kaldir.bat` ile kaldırır. Yayın yeniden başlatıldığında kapalıysa `ensure_virtual_display_windows()` otomatik açar.
+- **Neden:** Tablet takılı değilken açık kalan sanal ekran (`1920x1200 @ %100`), fare imlecinin görünmeyen hayalet ekrana kaçmasına ve yüksek DPI laptop ekranlı masaüstü uygulamalarında çoklu-DPI karmaşasına yol açıyordu.
+- **Reddedilen Seçenek:** `DisplaySwitch.exe /internal` kullanmak — harici monitör + laptop ikili kurulumunda harici monitörü de kapatacağı için reddedildi.
+- İlgili: [[architecture]], [[log]].

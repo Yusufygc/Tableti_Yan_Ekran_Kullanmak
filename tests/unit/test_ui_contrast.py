@@ -148,5 +148,72 @@ def test_qml_layout_viewmodel_bridge_and_accessibility() -> None:
         win.app.processEvents()
         assert svc.settings.mode == "video"
         assert svc.settings.touch_enabled is False
+
+        # 5. Sanal ekran aktif/pasif durumunun installVddButton metnine yansıması
+        vdd_btn = root_obj.findChild(QObject, "installVddButton")
+        assert vdd_btn is not None
+        assert vdd_btn.property("text") == "3. Sanal Ekranı Kur (VDD)"
+        win.view_model._is_virtual_display_active = True
+        win.view_model.topologyChanged.emit()
+        win.app.processEvents()
+        assert vdd_btn.property("text") == "3. Sanal Ekranı Kapat (VDD)"
+        win.view_model._is_virtual_display_active = False
+        win.view_model.topologyChanged.emit()
+        win.app.processEvents()
+    finally:
+        win._on_quit()
+
+
+def test_controller_viewmodel_shutdown_disables_active_virtual_display(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.core import display_manager
+    from src.ui.controller_app import ControllerViewModel
+
+    disabled_calls: list[str] = []
+    monkeypatch.setattr(display_manager, "is_virtual_display_active", lambda: True)
+    monkeypatch.setattr(
+        display_manager,
+        "disconnect_virtual_display_windows",
+        lambda **_kwargs: disabled_calls.append("closed") or True,
+    )
+
+    svc = ProjectService()
+    vm = ControllerViewModel(service=svc)
+    assert vm.isVirtualDisplayActive is True
+    vm.shutdown()
+    assert disabled_calls == ["closed"]
+
+
+def test_two_screen_active_vdd_topology_message_and_close_button(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.core import display_manager
+
+    raw_two = [
+        {"left": 0, "top": 0, "width": 4480, "height": 1600},
+        {"left": 0, "top": 0, "width": 2560, "height": 1600},
+        {"left": 2560, "top": 0, "width": 1920, "height": 1200},
+    ]
+    orig_list_monitors = display_manager.list_monitors
+    monkeypatch.setattr(
+        display_manager,
+        "list_monitors",
+        lambda raw_monitors=None: orig_list_monitors(raw_monitors=raw_two),
+    )
+    monkeypatch.setattr(display_manager, "is_virtual_display_active", lambda: True)
+    monkeypatch.setattr(display_manager, "disconnect_virtual_display_windows", lambda **_kwargs: True)
+
+    svc = ProjectService()
+    win = ControllerWindow(service=svc)
+    try:
+        roots = win.engine.rootObjects()
+        assert len(roots) == 1
+        root_obj = roots[0]
+        win.app.processEvents()
+
+        assert win.view_model.isVirtualDisplayActive is True
+        assert win.view_model.monitorsModel[1]["role"] == "Tablet / Sanal Ekran"
+        assert "Sanal ekran (VDD) aktif!" in win.view_model.topologyMessage
+
+        vdd_btn = root_obj.findChild(QObject, "installVddButton")
+        assert vdd_btn is not None
+        assert vdd_btn.property("text") == "3. Sanal Ekranı Kapat (VDD)"
     finally:
         win._on_quit()
