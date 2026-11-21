@@ -2,6 +2,12 @@
 
 Bu sayfa [[index]] kapsamında projede yapılan tüm önemli değişiklikleri en yeni kayıt en üstte olacak şekilde listeler. Kurallar için [[rules]] sayfasına bakın.
 
+## [2026-11-21] UPDATE | Python 3.13 & Pillow 13.0.0 Güvenlik Yükseltmesi ve Kararlı Exe Güncellemesi
+- **Pillow 13.0.0 Güvenlik Yükseltmesi:** `pip-audit` taramasında `pillow==12.3.0` üzerinde tespit edilen 42 güvenlik açığı (PYSEC/CVE), `pillow==13.0.0` sürümüne yükseltilerek sıfırlandı (`pip_audit -r requirements.txt` -> 0 açık).
+- **Python 3.13 Geçişi:** Pillow 13.0.0'ın Python 3.10 desteğini sonlandırması sebebiyle projenin çalışma ortamı, CI ve Release GitHub Actions iş akışları (`.github/workflows/ci.yml`, `.github/workflows/release.yml`), `requirements-lock.txt` ve sürüm paketleme bekçileri (`tests/unit/test_release_packaging.py`) Python 3.13'e geçirildi.
+- **Kararlı Exe ve Dağıtım:** PyInstaller 6.22.3 ile Python 3.13 üzerinde kararlı exe derlendi, `packaging/launcher.sha256` onay kapısı güncellendi (`14523e779e3b598fc082d005dc621ec3c0666c43b13721bd79bce5bcbedacc08`), `build_verify.launch_check` ile 8 sn sorunsuz çalışma doğrulandı ve `%LOCALAPPDATA%\Programs\TabScreenUSB` kurulu kopyası güncellendi.
+- **Doğrulama:** 107 birim ve entegrasyon testi Python 3.13 ve `python -X warn_default_encoding` ile tam başarıyla geçti (`107 passed in 13.71s`); `ruff check .` sıfır hatayla geçti.
+
 ## [2026-11-21] UPDATE | 2/3 Ekran Akıllı Sanal Ekran Seçimi, Yatay/Dikey Döndürme ve Canlı Çözünürlük Senkronizasyonu
 - **Çekirdek (`src/core/app_settings.py`, `src/core/display_manager.py`):**
   - `AppSettings.orientation` (`"landscape"` / `"portrait"`) ve `MonitorInfo.is_portrait` / `MonitorInfo.orientation` eklendi.

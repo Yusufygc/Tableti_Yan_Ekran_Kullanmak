@@ -25,7 +25,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.10"  # yerelle aynı: exe özeti Python sürümüne bağlıdır
+          python-version: "3.13"  # yerelle aynı: exe özeti Python sürümüne bağlıdır
           cache: pip
           cache-dependency-path: requirements-lock.txt
 

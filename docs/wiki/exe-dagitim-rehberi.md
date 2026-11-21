@@ -2,7 +2,7 @@
 
 Bu sayfa [[index]] kapsamında TabScreen USB'nin imzasız Windows exe + kurulum dosyası dağıtımını anlatır. Genel rehber (SAC kök nedeni, ölçümler, yapılmaması gerekenler): `D002-HazirPromptlar/Prod hazırlığı/exe-dagitim-rehberi.md`; bu sayfa o rehberin bu depoya uygulanmış hâlidir. Yayın adımları: [[surum-yayinlama]]; uygulama içi güncelleme: [[guncelleme-sistemi]]; kararlar: [[decisions]] (Karar 8); tarihçe: [[log]].
 
-Yığın: Python 3.10, PySide6/QML, PyInstaller 6.22.3 (`--onedir`), Inno Setup 6, GitHub Actions + GitHub Releases. Kod imzalama **yok** (kullanıcı kararı).
+Yığın: Python 3.13, PySide6/QML, PyInstaller 6.22.3 (`--onedir`), Inno Setup 6, GitHub Actions + GitHub Releases. Kod imzalama **yok** (kullanıcı kararı).
 
 ## 1. Sorun: Akıllı Uygulama Denetimi (SAC)
 Windows 11'de SAC açıksa imzasız her çalıştırılabilir dosya (exe, DLL, kurulum, kaldırıcı) dosya özetine (SHA-256) göre bulut itibarıyla değerlendirilir; karar dosya başına ve öngörülemezdir. Her sürümde yeni bir exe özeti, güncellemeden sonra uygulamanın açılmamasına yol açabilir. SAC'ı kapatmak önerilmez ve yapılmaz.
@@ -14,7 +14,7 @@ Windows 11'de SAC açıksa imzasız her çalıştırılabilir dosya (exe, DLL, k
 | Kod exe dışında | `--debug=noarchive`: `.pyc` modülleri `_internal` altında | Sürümle değişen kod exe'yi değiştirmez |
 | Sabit zaman damgası | `SOURCE_DATE_EPOCH=1700000000` (`build_exe.LAUNCHER_EPOCH`) | PE zaman damgası özeti değiştirirdi |
 | Sabit sürüm kaynağı | `packaging/launcher_version_info.txt` (hep `1.0.0.0`) | Ürün sürümü exe özetine girmesin |
-| Diğer | `--noupx`, `--onedir`, `--windowed`, PyInstaller `==6.22.3` sabit, Python 3.10 (CI de), `.gitattributes` `eol=lf` | Özet bunlara bağlıdır |
+| Diğer | `--noupx`, `--onedir`, `--windowed`, PyInstaller `==6.22.3` sabit, Python 3.13 (CI de), `.gitattributes` `eol=lf` | Özet bunlara bağlıdır |
 
 Ürün sürümü (`src/version.py`) kurulum dosyasında, "Uygulamalar ve özellikler" kaydında ve pencere başlığında görünür. **Bedel:** Gezgin'de exe → Özellikler hep `1.0.0.0` gösterir.
 

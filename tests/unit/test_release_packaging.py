@@ -102,7 +102,7 @@ def test_release_workflow_cannot_skip_the_gate() -> None:
     assert "--check-tag" in workflow and "--verify-tag" in workflow
     assert "env:" in workflow and "TAG: ${{ github.ref_name }}" in workflow  # enjeksiyon önlemi
     assert "${{ github.ref_name }}" not in workflow.replace("TAG: ${{ github.ref_name }}", "")
-    assert 'python-version: "3.10"' in workflow
+    assert 'python-version: "3.13"' in workflow
     assert "contents: write" in workflow
 
 

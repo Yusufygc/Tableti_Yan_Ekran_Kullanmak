@@ -11,12 +11,12 @@ attrs==26.1.0
 frozenlist==1.8.0
 idna==3.20
 mss==10.2.0
-multidict==7.1.0
+multidict==7.2.1
 packaging==26.3
 pefile==2024.8.26
-pillow==12.3.0
+pillow==13.0.0
 propcache==0.5.4
-pyinstaller-hooks-contrib==2026.8
+pyinstaller-hooks-contrib==2026.10
 pyinstaller==6.22.3
 pywin32-ctypes==0.2.3
 shiboken6==6.12.0
