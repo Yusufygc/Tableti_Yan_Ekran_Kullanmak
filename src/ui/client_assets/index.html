@@ -46,6 +46,8 @@
       right: 10px;
       z-index: 50;
       display: flex;
+      flex-wrap: wrap;
+      max-width: calc(100vw - 20px);
       align-items: center;
       gap: 8px;
       padding: 8px 12px;
@@ -126,6 +128,9 @@
     <button id="touchBtn" class="hud-btn hud-item active" type="button" aria-label="Dokunmatik Kontrolü Aç veya Kapat">
       Dokunmatik: Açık
     </button>
+    <button id="orientBtn" class="hud-btn hud-item" type="button" aria-label="Ekran Yönünü Yatay veya Dikey Değiştir">
+      Yön: Yatay
+    </button>
     <button id="fullscreenBtn" class="hud-btn hud-item" type="button" aria-label="Tam Ekran Yap">
       Tam Ekran
     </button>
@@ -142,6 +147,7 @@
       const metricsText = document.getElementById("metricsText");
       const modeBtn = document.getElementById("modeBtn");
       const touchBtn = document.getElementById("touchBtn");
+      const orientBtn = document.getElementById("orientBtn");
       const fullscreenBtn = document.getElementById("fullscreenBtn");
 
       let ws = null;
@@ -150,6 +156,7 @@
       const MODE_LABELS = { auto: "Otomatik", reading: "Okuma", video: "Video" };
       let lastBitmapWidth = 0;
       let touchEnabled = true;
+      let isPortrait = false;
       let frameCount = 0;
       let droppedCount = 0;
       let decodeMsAvg = 0;
@@ -203,11 +210,17 @@
         sendJson({ type: "config", touch_enabled: touchEnabled });
       });
 
+      orientBtn.addEventListener("click", () => {
+        sendJson({ type: "config", orientation: isPortrait ? "landscape" : "portrait" });
+      });
+
       function updateButtons() {
         modeBtn.textContent = `Mod: ${MODE_LABELS[currentMode] || currentMode}`;
         modeBtn.classList.toggle("active", currentMode === "auto");
         touchBtn.textContent = touchEnabled ? "Dokunmatik: Açık" : "Dokunmatik: Kapalı";
         touchBtn.classList.toggle("active", touchEnabled);
+        orientBtn.textContent = isPortrait ? "Yön: Dikey" : "Yön: Yatay";
+        orientBtn.classList.toggle("active", isPortrait);
       }
 
       function sendJson(payload) {
@@ -247,6 +260,16 @@
             }
             inflight.shift();
             if (bmp) {
+              // Ekran yönü veya çözünürlüğü canlı değişirse tuvali anında kareye uydur (sündürmeyi önler)
+              if (
+                (bmp.width > bmp.height) !== (canvas.width > canvas.height) ||
+                (bmp.width !== canvas.width && bmp.height !== canvas.height)
+              ) {
+                canvas.width = bmp.width;
+                canvas.height = bmp.height;
+                isPortrait = canvas.height > canvas.width;
+                updateButtons();
+              }
               // Canvas sabit (ekranın doğal boyutu); farklı boyutlu kareler aynı yüzeye ölçeklenerek çizilir.
               ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
               lastBitmapWidth = bmp.width;
@@ -294,6 +317,7 @@
                 canvas.height = msg.height;
               }
               touchEnabled = Boolean(msg.touch_enabled);
+              isPortrait = Boolean((msg.height && msg.width && msg.height > msg.width) || msg.orientation === "portrait");
               statusText.textContent = `Ekran ${msg.monitor_index} (${msg.width}x${msg.height})`;
               updateButtons();
             } else if (msg.type === "pong" && msg.ts) {

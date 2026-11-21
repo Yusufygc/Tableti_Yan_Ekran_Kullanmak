@@ -333,7 +333,7 @@ ApplicationWindow {
                     // Ekran Aksiyon Düğmeleri
                     GridLayout {
                         Layout.fillWidth: true
-                        columns: rootWindow.isCompact ? 1 : 3
+                        columns: rootWindow.isCompact ? 1 : 2
                         rowSpacing: 8
                         columnSpacing: 10
 
@@ -363,6 +363,13 @@ ApplicationWindow {
                                     viewModel.installVirtualDisplay()
                                 }
                             }
+                        }
+
+                        ActionButton {
+                            objectName: "toggleOrientationButton"
+                            text: (viewModel && viewModel.isPortrait) ? "Yön: Dikey 1200x1920 (Yatay Yap)" : "Yön: Yatay 1920x1200 (Dikey Yap)"
+                            boldText: true
+                            onActivated: if (viewModel) viewModel.toggleOrientation()
                         }
                     }
 

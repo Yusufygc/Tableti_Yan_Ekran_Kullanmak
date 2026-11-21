@@ -34,6 +34,7 @@ class ServiceRuntimeSnapshot:
     mode: str
     touch_enabled: bool
     is_virtual_display_active: bool = False
+    is_portrait: bool = False
 
 
 class ProjectService:
@@ -77,21 +78,59 @@ class ProjectService:
         """Windows ekranlarını 'Uzat (Extend)' kipine geçirir."""
         return display_manager.extend_displays_windows()
 
+    def select_virtual_display_if_active(self) -> display_manager.MonitorInfo | None:
+        """Aktif sanal ekran (VDD) varsa ekran sayısından (2 veya 3) bağımsız olarak onu seçer."""
+        _, monitors = display_manager.list_monitors()
+        vdd_mon = display_manager.find_virtual_display_monitor(monitors)
+        if vdd_mon is not None and self._settings.monitor_index != vdd_mon.index:
+            self._settings.monitor_index = vdd_mon.index
+            app_settings.save_settings(self._settings)
+            self._capturer.reset_delta_state()
+            if self._server is not None:
+                self._server.invalidate_topology_cache()
+        return vdd_mon
+
     def install_virtual_display(self) -> bool:
-        """3. Sanal Ekran (VDD) sürücüsünü kurup etkinleştirir."""
-        return display_manager.install_virtual_display_windows()
+        """Sanal ekran (VDD) sürücüsünü kurup etkinleştirir ve aktifse seçer."""
+        ok = display_manager.install_virtual_display_windows()
+        if ok:
+            selected_vdd = self.select_virtual_display_if_active()
+            if self._settings.orientation == "portrait":
+                target = selected_vdd or self.get_topology().selected_monitor
+                display_manager.set_display_orientation_windows(portrait=True, target_monitor=target)
+        return ok
 
     def is_virtual_display_active(self) -> bool:
-        """3. Sanal Ekranın (VDD) şu an masaüstüne bağlı olup olmadığını döndürür."""
+        """Sanal ekranın (VDD) şu an masaüstüne bağlı olup olmadığını döndürür."""
         return display_manager.is_virtual_display_active()
 
     def remove_virtual_display(self) -> bool:
-        """3. Sanal Ekranı (VDD) devre dışı bırakır veya kaldırır."""
+        """Sanal ekranı (VDD) devre dışı bırakır veya kaldırır."""
         return display_manager.disconnect_virtual_display_windows()
 
     def ensure_virtual_display(self) -> bool:
-        """3. Sanal Ekran kapalıysa etkinleştirir (gerekirse kurar)."""
-        return display_manager.ensure_virtual_display_windows()
+        """Sanal ekran kapalıysa etkinleştirir (gerekirse kurar), seçer ve kayıtlı yönü uygular."""
+        ok = display_manager.ensure_virtual_display_windows()
+        if ok:
+            selected_vdd = self.select_virtual_display_if_active()
+            if self._settings.orientation == "portrait":
+                target = selected_vdd or self.get_topology().selected_monitor
+                display_manager.set_display_orientation_windows(portrait=True, target_monitor=target)
+        return ok
+
+    def set_monitor_orientation(self, portrait: bool) -> bool:
+        """Seçili ekranın (sanal veya ikincil) yönünü Yatay / Dikey olarak değiştirir."""
+        topo = self.get_topology()
+        ok = display_manager.set_display_orientation_windows(
+            portrait=portrait,
+            target_monitor=topo.selected_monitor,
+        )
+        self._settings.orientation = "portrait" if portrait else "landscape"
+        app_settings.save_settings(self._settings)
+        self._capturer.reset_delta_state()
+        if self._server is not None:
+            self._server.invalidate_topology_cache()
+        return ok
 
     def list_usb_devices(self) -> list[adb_manager.AdbDevice]:
         """USB üzerinden bağlı Android cihazları döndürür."""
@@ -156,6 +195,7 @@ class ProjectService:
                     capturer=self._capturer,
                     injector=self._injector,
                     on_idle_timeout=self._on_server_idle_timeout,
+                    orientation_changer=self.set_monitor_orientation,
                 )
                 try:
                     loop.run_until_complete(self._server.start())
@@ -258,4 +298,5 @@ class ProjectService:
             mode=self._settings.mode,
             touch_enabled=self._injector.enabled,
             is_virtual_display_active=self.is_virtual_display_active(),
+            is_portrait=topo.selected_monitor.is_portrait,
         )

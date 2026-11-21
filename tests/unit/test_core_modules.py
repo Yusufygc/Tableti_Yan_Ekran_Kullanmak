@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import ctypes
 import subprocess
 
+import pytest
+
 from src.core import adb_manager, display_manager, input_injector, screen_capture
+
+_REAL_SET_DISPLAY_ORIENTATION = display_manager.set_display_orientation_windows
 
 
 class _FakeGrabber:
@@ -204,3 +209,89 @@ def test_ensure_virtual_display_windows_prefers_extend_before_install() -> None:
     assert display_manager.ensure_virtual_display_windows(runner=fake_runner, active_checker=lambda: False) is True
     assert len(commands) == 2
     assert any("3_ekran_kur.bat" in part for part in commands[1])
+
+
+def test_display_topology_two_screens_with_active_vdd_has_no_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(display_manager, "is_virtual_display_active", lambda: True)
+    raw_two_portrait_vdd = [
+        {"left": 0, "top": 0, "width": 3760, "height": 1920},
+        {"left": 0, "top": 0, "width": 2560, "height": 1600},
+        {"left": 2560, "top": 0, "width": 1200, "height": 1920},
+    ]
+    res = display_manager.inspect_topology(preferred_index=3, raw_monitors=raw_two_portrait_vdd)
+    assert res.is_third_screen_ready is False
+    assert res.selected_monitor.index == 2
+    assert res.selected_monitor.is_portrait is True
+    assert res.selected_monitor.orientation == "portrait"
+    assert res.warning_message is None
+
+
+def test_set_display_orientation_windows_switches_vdd_and_protects_primary() -> None:
+    class _FakeUser32:
+        def __init__(self, with_vdd: bool = True, fail_natural: bool = False) -> None:
+            self.with_vdd = with_vdd
+            self.fail_natural = fail_natural
+            self.cur_w = 1920
+            self.cur_h = 1200
+            self.cur_orient = 0
+            self.changes: list[tuple[str, int, int, int, int]] = []
+
+        def EnumDisplayDevicesW(self, dev_name: str | None, idx: int, dev_ptr: object, _flags: int) -> int:
+            dev = ctypes.cast(dev_ptr, ctypes.POINTER(display_manager._DISPLAY_DEVICEW)).contents
+            if dev_name is None:
+                if idx == 0:
+                    dev.DeviceName = r"\\.\DISPLAY1"
+                    dev.DeviceID = "PCI\\PRIMARY"
+                    dev.DeviceString = "Primary GPU"
+                    dev.StateFlags = display_manager._DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+                    return 1
+                if idx == 1 and self.with_vdd:
+                    dev.DeviceName = r"\\.\DISPLAY2"
+                    dev.DeviceID = "Root\\MttVDD"
+                    dev.DeviceString = "Virtual Display Driver"
+                    dev.StateFlags = display_manager._DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+                    return 1
+                return 0
+            return 0
+
+        def EnumDisplaySettingsW(self, dev_name: str, _mode: int, dm_ptr: object) -> int:
+            dm = ctypes.cast(dm_ptr, ctypes.POINTER(display_manager._DEVMODEW)).contents
+            dm.dmPosition.x = 0 if dev_name == r"\\.\DISPLAY1" else 2560
+            dm.dmPosition.y = 0
+            dm.dmPelsWidth = self.cur_w if dev_name == r"\\.\DISPLAY2" else 2560
+            dm.dmPelsHeight = self.cur_h if dev_name == r"\\.\DISPLAY2" else 1600
+            dm.dmDisplayOrientation = self.cur_orient
+            return 1
+
+        def ChangeDisplaySettingsExW(
+            self, dev_name: str, dm_ptr: object, _hwnd: object, flags: int, _lparam: object
+        ) -> int:
+            dm = ctypes.cast(dm_ptr, ctypes.POINTER(display_manager._DEVMODEW)).contents
+            self.changes.append(
+                (dev_name, int(dm.dmPelsWidth), int(dm.dmPelsHeight), int(dm.dmDisplayOrientation), flags)
+            )
+            if self.fail_natural and dm.dmDisplayOrientation == display_manager._DMDO_DEFAULT:
+                return -2  # DISP_CHANGE_BADMODE
+            self.cur_w = int(dm.dmPelsWidth)
+            self.cur_h = int(dm.dmPelsHeight)
+            self.cur_orient = int(dm.dmDisplayOrientation)
+            return display_manager._DISP_CHANGE_SUCCESSFUL
+
+    # 1. Doğal çözünürlükle dikeye ve tekrar yataya geçiş
+    fake_vdd = _FakeUser32(with_vdd=True, fail_natural=False)
+    assert _REAL_SET_DISPLAY_ORIENTATION(portrait=True, user32=fake_vdd) is True
+    assert fake_vdd.cur_w == 1200 and fake_vdd.cur_h == 1920
+    assert _REAL_SET_DISPLAY_ORIENTATION(portrait=False, user32=fake_vdd) is True
+    assert fake_vdd.cur_w == 1920 and fake_vdd.cur_h == 1200
+
+    # 2. Doğal dikey mod yoksa DMDO_90 yedeğine geçmeli
+    fake_rot = _FakeUser32(with_vdd=True, fail_natural=True)
+    assert _REAL_SET_DISPLAY_ORIENTATION(portrait=True, user32=fake_rot) is True
+    assert fake_rot.cur_orient == display_manager._DMDO_90
+    assert fake_rot.cur_w == 1200 and fake_rot.cur_h == 1920
+
+    # 3. VDD yokken ana ekran asla döndürülmemeli
+    fake_no_vdd = _FakeUser32(with_vdd=False)
+    primary_mon = display_manager.MonitorInfo(index=1, left=0, top=0, width=2560, height=1600, is_primary=True)
+    assert _REAL_SET_DISPLAY_ORIENTATION(portrait=True, target_monitor=primary_mon, user32=fake_no_vdd) is False
+    assert fake_no_vdd.changes == []

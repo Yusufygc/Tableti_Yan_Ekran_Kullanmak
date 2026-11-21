@@ -12,18 +12,18 @@ Kod tabanı [[rules]] uyarınca sıkı bir şekilde 3 katmana ayrılmıştır (`
 
 - **`src/core/` (Alt Katman):**
   - `logging_config.py`: `RotatingFileHandler` (1 MB × 3) ve yakalanmayan istisna kancaları (`sys.excepthook`, `threading.excepthook`).
-  - `app_settings.py`: Kullanıcı tercihlerinin (seçili ekran indeksi, port, JPEG kalitesi, FPS hedefi, dokunmatik durumu) UTF-8 JSON olarak saklanması.
-  - `display_manager.py`: Windows üzerindeki tüm ekranların (1, 2, 3) koordinat ve boyutlarının tespiti; `is_virtual_display_active`, `disconnect_virtual_display_windows` (`SetDisplayConfig` ile UAC'siz kapatma + `3_ekran_kaldir.bat` geri dönüşü) ve `ensure_virtual_display_windows` ile 3. sanal ekran yaşam döngüsü yönetimi.
+  - `app_settings.py`: Kullanıcı tercihlerinin (seçili ekran indeksi, port, JPEG kalitesi, FPS hedefi, dokunmatik durumu, kip, `orientation` yatay/dikey tercihi) UTF-8 JSON olarak saklanması.
+  - `display_manager.py`: Windows üzerindeki tüm ekranların (2 veya 3 ekran) koordinat ve boyutlarının tespiti; `find_virtual_display_device_name`, `get_virtual_display_rect`, `find_virtual_display_monitor` ile sanal ekranın cihaz kimliğinden bulunması; `set_display_orientation_windows` ile sanal/ikincil ekranı `1920x1200` ↔ `1200x1920` döndürme; `is_virtual_display_active`, `disconnect_virtual_display_windows` ve `ensure_virtual_display_windows` ile sanal ekran yaşam döngüsü yönetimi.
   - `adb_manager.py`: USB ile bağlı Android cihazın doğrulanması ve `adb reverse tcp:8765 tcp:8765` tünelinin yönetimi.
   - `screen_capture.py`: Seçili ekranın yakalanması, kare farkı (delta) tespiti ve JPEG sıkıştırması.
   - `input_injector.py`: Normalize edilmiş `(x, y)` dokunmatik olaylarının 3. ekranın sanal masaüstü koordinatlarına Win32 `SendInput` ile enjekte edilmesi.
 - **`src/services/` (Orta Katman):**
-  - `stream_server.py`: `127.0.0.1` üzerinde çalışan Binary WebSocket akış ve dokunmatik alıcı sunucusu; son istemci ayrılıp `idle_disconnect_sec` (varsayılan 30 sn) boyunca geri dönmezse `on_idle_timeout` geri çağrısını tetikler.
-  - `project_service.py`: Tüm alt servisleri tek bir cephede (Facade) birleştiren ana servis; yayın durdurulduğunda, uygulama kapandığında veya tablet boşta koptuğunda 3. sanal ekranı otomatik kapatır.
+  - `stream_server.py`: `127.0.0.1` üzerinde çalışan Binary WebSocket akış ve dokunmatik alıcı sunucusu; `meta` mesajında `orientation` yayınlar, istemciden `config.orientation` alır, canlı çözünürlük/yön değişimlerinde otomatik `meta` günceller; son istemci ayrılıp `idle_disconnect_sec` (varsayılan 30 sn) boyunca geri dönmezse `on_idle_timeout` geri çağrısını tetikler.
+  - `project_service.py`: Tüm alt servisleri tek bir cephede (Facade) birleştiren ana servis; 2 veya 3 ekranlı düzende aktif VDD ekranını otomatik seçer (`select_virtual_display_if_active`), ekran yönünü değiştirir (`set_monitor_orientation`) ve yayın durdurulduğunda, uygulama kapandığında veya tablet boşta koptuğunda sanal ekranı otomatik kapatır.
 - **`src/ui/` (Üst Katman):**
-  - `client_assets/`: Android tablette tam ekran çalışan HTML5 Canvas + Pointer Events istemcisi.
-  - `controller_app.py`: PySide6 `ControllerViewModel(QObject)` reaktif veri köprüsü ve ağır işlemleri UI thread dışında yürüten `_BackgroundTaskWorker(QThread)` sarmalayıcısı.
-  - `qml/Main.qml`: Responsive, WCAG AA kontrastlı, klavye odak halkalı (`activeFocusOnTab`) ve `QAccessible` uyumlu modern QML masaüstü arayüzü.
+  - `client_assets/`: Android tablette tam ekran çalışan HTML5 Canvas + Pointer Events istemcisi (HUD'da Yatay/Dikey yön düğmesi ve kare boyutuna göre otomatik `<canvas>` güncellemesi).
+  - `controller_app.py`: PySide6 `ControllerViewModel(QObject)` reaktif veri köprüsü (`isPortrait`, `toggleOrientation`) ve ağır işlemleri UI thread dışında yürüten `_BackgroundTaskWorker(QThread)` sarmalayıcısı.
+  - `qml/Main.qml`: Responsive, WCAG AA kontrastlı, klavye odak halkalı (`activeFocusOnTab`) ve `QAccessible` uyumlu modern QML masaüstü arayüzü (`toggleOrientationButton` dahil).
 
 ## 3. Yayın Hattı (Pipeline) ve Güvenlik Sınırı
 - **Üç aşama:** yakalama (thread) → kodlama (thread) → gönderim (`_sender_loop`, event loop); aşamalar üst üste biner ve gönderilmemiş eski kare yeni kareyle değiştirilir (en yeni kazanır, `frames_dropped`). `next_quality_penalty` atılan kare oranına göre JPEG kalitesini ayarlar (USB bant genişliği tavanı).

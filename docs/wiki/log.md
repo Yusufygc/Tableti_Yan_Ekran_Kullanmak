@@ -2,6 +2,19 @@
 
 Bu sayfa [[index]] kapsamında projede yapılan tüm önemli değişiklikleri en yeni kayıt en üstte olacak şekilde listeler. Kurallar için [[rules]] sayfasına bakın.
 
+## [2026-11-21] UPDATE | 2/3 Ekran Akıllı Sanal Ekran Seçimi, Yatay/Dikey Döndürme ve Canlı Çözünürlük Senkronizasyonu
+- **Çekirdek (`src/core/app_settings.py`, `src/core/display_manager.py`):**
+  - `AppSettings.orientation` (`"landscape"` / `"portrait"`) ve `MonitorInfo.is_portrait` / `MonitorInfo.orientation` eklendi.
+  - `find_virtual_display_device_name`, `get_virtual_display_rect` ve `find_virtual_display_monitor` ile sanal ekran sıra numarasından bağımsız olarak cihaz kimliği ve koordinatıyla tespit edilir hâle getirildi; `inspect_topology()` 2 ekran + aktif VDD durumunda gereksiz uyarı üretmeden VDD'yi seçer.
+  - `set_display_orientation_windows()` eklendi: ana ekranı koruyarak yalnızca sanal/ikincil ekranı `ChangeDisplaySettingsExW` ile Yatay (`1920x1200`) ↔ Dikey (`1200x1920`) arasında (önce doğal çözünürlük, gerekirse `DMDO_90` ile) döndürür.
+- **Servis & Yayın Sunucusu (`src/services/project_service.py`, `src/services/stream_server.py`):**
+  - `ProjectService.select_virtual_display_if_active()` (2↔3 ekran geçişinde aktif VDD'yi otomatik seçme), `set_monitor_orientation()`, `ServiceRuntimeSnapshot.is_portrait` eklendi; `ensure_virtual_display()` ve `install_virtual_display()` kayıtlı dikey yön tercihini otomatik uygular.
+  - `StreamServer` `meta` mesajına `orientation` eklendi, `config.orientation` mesajını işler (`orientation_changer` ile) ve `_broadcast_loop` içinde canlı çözünürlük/yön değişimi algılandığında tüm istemcilere otomatik yeni `meta` yayınlar.
+- **Arayüz (`src/ui/controller_app.py`, `src/ui/qml/Main.qml`, `src/ui/client_assets/index.html`):**
+  - Masaüstü kontrol paneline `toggleOrientationButton` (`ControllerViewModel.isPortrait` / `toggleOrientation`) eklendi; `toggleStreaming` başlatırken aktif VDD'yi otomatik seçer.
+  - Tablet HUD'una `Yön: Yatay / Dikey` düğmesi (`#orientBtn`) ve esnek sarma (`flex-wrap`) eklendi; `drainFrames()` gelen karenin boyutuna göre `<canvas>` en-boy oranını anında güncelleyerek sündürmeyi önler.
+- **Doğrulama & Paket:** `tests/conftest.py`, `test_core_modules.py`, `test_stream_service.py`, `test_ui_contrast.py` güncellendi; [[decisions]] Karar 10, [[architecture]] ve [[testing]] güncellendi; `dist/TabScreenUSB/_internal` ve `%LOCALAPPDATA%\Programs\TabScreenUSB\_internal` kopyaları senkronize edildi.
+
 ## [2026-11-15] REVIEW | Kurulu TabScreenUSB Kopyası, 2-Ekran VDD Topolojisi ve DisplayConfig Yedek Yolu Güncellendi
 - **Belirti:** Kullanıcı masaüstündeki kurulu `TabScreenUSB.exe` (`AppData\Local\Programs\TabScreenUSB`) sürümünü çalıştırdığı için önceki `_internal` paketinde `"3. Sanal Ekranı Kapat (VDD)"` düğmesi görünmüyordu; ayrıca harici monitör söküldüğünde (1 fiziksel + 1 sanal ekran = 2 ekran) arayüz sanal ekranı aktifken yanıltıcı biçimde *"VDD etkinleştirilmeli"* uyarısı gösteriyordu.
 - **Çekirdek (`src/core/display_manager.py`):** `_DISPLAYCONFIG_MODE_INFO` yapısı 64-bit hizalama için `c_uint64 * 8` ile düzeltildi; `_disable_vdd_via_display_config()` `_SDC_SAVE_TO_DATABASE` olmadan yeniden deneme yapar ve `remaining_active == 1` durumunda UAC istemeden `DisplaySwitch.exe /internal` yedeğini dener.

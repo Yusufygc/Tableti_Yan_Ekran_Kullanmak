@@ -24,6 +24,7 @@ class AppSettings:
     scale_factor: float = 1.0
     touch_enabled: bool = True
     mode: str = "auto"  # "auto", "reading" veya "video"
+    orientation: str = "landscape"  # "landscape" (yatay) veya "portrait" (dikey)
 
 
 # Mod -> (jpeg_quality, target_fps, scale_factor). Tek kaynak: sunucu ve servis aynı ön ayarı kullanır.

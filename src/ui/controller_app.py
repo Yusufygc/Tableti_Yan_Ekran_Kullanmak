@@ -80,6 +80,7 @@ class ControllerViewModel(QObject):
         self._selected_monitor_index: int = self.service.settings.monitor_index
         self._is_third_screen_ready: bool = False
         self._is_virtual_display_active: bool = False
+        self._is_portrait: bool = False
         self._was_running: bool = False
         self._manual_stopping: bool = False
         self._topology_message: str = ""
@@ -110,6 +111,10 @@ class ControllerViewModel(QObject):
     @Property(bool, notify=topologyChanged)
     def isVirtualDisplayActive(self) -> bool:
         return self._is_virtual_display_active
+
+    @Property(bool, notify=topologyChanged)
+    def isPortrait(self) -> bool:
+        return self._is_portrait
 
     @Property(str, notify=topologyChanged)
     def topologyMessage(self) -> str:
@@ -174,6 +179,7 @@ class ControllerViewModel(QObject):
         self._selected_monitor_index = snap.selected_monitor.index
         self._is_third_screen_ready = snap.is_third_screen_ready
         self._is_virtual_display_active = snap.is_virtual_display_active
+        self._is_portrait = snap.is_portrait
 
         items: list[dict[str, object]] = []
         for mon in snap.monitors:
@@ -264,6 +270,21 @@ class ControllerViewModel(QObject):
         self._start_worker("vdd_remove", _job)
 
     @Slot()
+    def toggleOrientation(self) -> None:
+        target_portrait = not self._is_portrait
+        label = "Dikey (1200x1920)" if target_portrait else "Yatay (1920x1200)"
+        self._status_text = f"Ekran yönü değiştiriliyor: {label}..."
+        self.statusChanged.emit()
+
+        def _job() -> tuple[bool, str]:
+            ok = self.service.set_monitor_orientation(portrait=target_portrait)
+            if ok:
+                return True, f"Ekran yönü güncellendi: {label}."
+            return False, "Ekran yönü değiştirilemedi (sanal veya ikincil ekran etkinleştirilmeli)."
+
+        self._start_worker("orientation", _job)
+
+    @Slot()
     def setupUsbTunnel(self) -> None:
         self._adb_status_text = "USB ADB cihazı ve tünel kontrol ediliyor..."
         self.statusChanged.emit()
@@ -297,6 +318,7 @@ class ControllerViewModel(QObject):
         def _job() -> tuple[bool, str]:
             if not self.service.get_topology().is_third_screen_ready and not self.service.is_virtual_display_active():
                 self.service.ensure_virtual_display()
+            self.service.select_virtual_display_if_active()
             tunnel_res = self.service.setup_usb_tunnel()
             url = self.service.start_streaming()
             if tunnel_res.success:

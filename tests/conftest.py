@@ -28,6 +28,7 @@ def isolated_app_environment(tmp_path_factory: pytest.TempPathFactory, monkeypat
     # Testler gerçek Windows sanal ekran sürücüsüne dokunmasın
     monkeypatch.setattr(display_manager, "is_virtual_display_active", lambda: False)
     monkeypatch.setattr(display_manager, "_disable_vdd_via_display_config", lambda: False)
+    monkeypatch.setattr(display_manager, "set_display_orientation_windows", lambda *args, **kwargs: False)
     # Güncelleme tercihleri ve diğer kullanıcı verisi de geçici klasöre gider; testler ağa güncelleme sorgusu atmaz
     monkeypatch.setenv("TABSCREEN_USB_HOME", str(base_dir))
     monkeypatch.setenv("TABSCREEN_NO_UPDATE_CHECK", "1")

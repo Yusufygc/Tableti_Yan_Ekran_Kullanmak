@@ -7,7 +7,7 @@ Bu sayfa [[index]] içindeki test mimarisini ve [[rules]] kurallarını zorunlu 
 - Yerel ve CI koşularında `python -X warn_default_encoding -m pytest -q` komutu kullanılarak `encoding="utf-8"` unutulmuş her dosya işlemi anında yakalanır.
 
 ## 2. Kullanıcı Verisi Yalıtımı (`tests/conftest.py`)
-- `autouse=True` olan `isolated_app_environment` fixture'ı ile `app_settings` ve `logging_config` yolları her testte `tmp_path_factory` altındaki geçici klasörlere yönlendirilir.
+- `autouse=True` olan `isolated_app_environment` fixture'ı ile `app_settings` ve `logging_config` yolları her testte `tmp_path_factory` altındaki geçici klasörlere yönlendirilir; sanal ekran ve yön değiştirme Win32 çağrıları yalıtılır.
 - Testler gerçek kullanıcı klasörüne (`~/.tabscreen_usb`) asla dokunmaz.
 
 ## 3. Mimari Bekçi Testleri (`tests/unit/`)
@@ -17,7 +17,7 @@ Bu sayfa [[index]] içindeki test mimarisini ve [[rules]] kurallarını zorunlu 
 | `test_layering.py` | AST analiziyle `src/core` katmanının `services`/`ui` import etmediğini, `src/services` katmanının `ui` import etmediğini, `src/ui` katmanının `core` import etmediğini ve hiçbir modülde eski `tkinter` bağımlılığı bulunmadığını doğrular. |
 | `test_code_hygiene.py` | Kaynak dosyalarda UTF-8 BOM olmadığını ve çıplak `except:` veya sessiz geniş `except Exception:` bulunmadığını AST ile denetler. |
 | `test_logging_config.py` | Dosyaya loglamanın idempotent (tekrar çağrıldığında çift handler eklemeyen) çalıştığını ve istisna kancalarını doğrular. |
-| `test_ui_contrast.py` | WCAG AA (`>= 4.5:1`) kontrast oranlarını, `QT_QPA_PLATFORM=offscreen` ile `Main.qml` yerleşimini (kart boyutları ve üst üste binmeme), `QAccessibleInterface` erişilebilirlik adlarını ve `ControllerViewModel` ↔ `ProjectService` köprüsünü doğrular. |
+| `test_ui_contrast.py` | WCAG AA (`>= 4.5:1`) kontrast oranlarını, `QT_QPA_PLATFORM=offscreen` ile `Main.qml` yerleşimini (kart boyutları ve üst üste binmeme), `QAccessibleInterface` erişilebilirlik adlarını, `toggleOrientationButton` ↔ `isPortrait` köprüsünü ve tablet HTML HUD erişilebilirliğini doğrular. |
 
 ## 4. Yayın Hattı ve Güvenlik Testleri
 | Test Dosyası | Denetlediği Kural |

@@ -111,6 +111,7 @@ class StreamServer:
         static_dir: Path | None = None,
         on_idle_timeout: Callable[[], None] | None = None,
         idle_disconnect_sec: float = 30.0,
+        orientation_changer: Callable[[bool], bool] | None = None,
     ) -> None:
         validate_loopback_host(settings.host)
         self.settings = settings
@@ -120,6 +121,7 @@ class StreamServer:
         self.static_dir = static_dir or default_static_dir()
         self._on_idle_timeout = on_idle_timeout
         self._idle_disconnect_sec = max(0.0, float(idle_disconnect_sec))
+        self._orientation_changer = orientation_changer
 
         self._clients: set[web.WebSocketResponse] = set()
         self._frames_sent: int = 0
@@ -134,6 +136,8 @@ class StreamServer:
         self._grab_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="TabScreenGrab")
         self._encode_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="TabScreenEncode")
         self._topology_cache: tuple[float, int, DisplayTopologyResult] | None = None
+        self._last_meta_geometry: tuple[int, int, int] | None = None
+        self._last_raw_size: tuple[int, int] | None = None
         self._last_activity = time.monotonic()
         self._outgoing: bytes | None = None  # Gönderilmeyi bekleyen en yeni kare (eskisi atılır)
         self._outgoing_ready = asyncio.Event()
@@ -148,6 +152,10 @@ class StreamServer:
     @property
     def frames_sent(self) -> int:
         return self._frames_sent
+
+    def invalidate_topology_cache(self) -> None:
+        """Ekran boyutu veya yönü değiştiğinde topoloji önbelleğini temizler."""
+        self._topology_cache = None
 
     def current_topology(self) -> DisplayTopologyResult:
         """Ekran dizilimini kısa süreli önbellekten döndürür (kare/dokunma başına mss açmamak için)."""
@@ -231,6 +239,7 @@ class StreamServer:
             "monitor_label": mon.label,
             "width": mon.width,
             "height": mon.height,
+            "orientation": mon.orientation,
             "is_third_screen_ready": topo.is_third_screen_ready,
             "warning": topo.warning_message,
             "mode": self.settings.mode,
@@ -284,11 +293,13 @@ class StreamServer:
     async def _send_meta(self, ws: web.WebSocketResponse) -> None:
         topo = self.current_topology()
         mon = topo.selected_monitor
+        self._last_meta_geometry = (mon.index, mon.width, mon.height)
         meta = {
             "type": "meta",
             "monitor_index": mon.index,
             "width": mon.width,
             "height": mon.height,
+            "orientation": mon.orientation,
             "mode": self.settings.mode,
             "target_fps": self.settings.target_fps,
             "jpeg_quality": self.settings.jpeg_quality,
@@ -296,6 +307,18 @@ class StreamServer:
             "is_third_screen_ready": topo.is_third_screen_ready,
         }
         await ws.send_str(json.dumps(meta, ensure_ascii=False))
+
+    async def _broadcast_meta(self) -> None:
+        """Tüm açık tablet istemcilerine güncel ekran boyutu ve yön bilgisini gönderir."""
+        for client in list(self._clients):
+            if client.closed:
+                self._clients.discard(client)
+                continue
+            try:
+                await self._send_meta(client)
+            except (ConnectionError, RuntimeError) as exc:
+                logger.debug("Meta mesajı gönderilemedi, istemci çıkarılıyor: %s", exc)
+                self._clients.discard(client)
 
     async def _process_client_message(self, ws: web.WebSocketResponse, raw_text: str) -> None:
         try:
@@ -346,10 +369,15 @@ class StreamServer:
                 self.settings.monitor_index = max(1, int(data["monitor_index"]))
             except (TypeError, ValueError, OverflowError) as exc:
                 logger.warning("Geçersiz monitor_index yok sayıldı: %s", exc)
+        if "orientation" in data:
+            want_portrait = str(data["orientation"]).lower() == "portrait"
+            self.settings.orientation = "portrait" if want_portrait else "landscape"
+            if self._orientation_changer is not None:
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(None, self._orientation_changer, want_portrait)
+        self.invalidate_topology_cache()
         self.capturer.reset_delta_state()
-        for client in list(self._clients):
-            if not client.closed:
-                await self._send_meta(client)
+        await self._broadcast_meta()
 
     async def _grab_next(self, delay: float) -> AcquiredFrame:
         """`delay` kadar bekleyip bir kareyi yakalama thread'inde yakalar (delta kararı dahil)."""
@@ -438,9 +466,21 @@ class StreamServer:
                     acquired = await pending
                 except Exception:
                     logger.exception("Ekran yakalama hatası, 0.5 sn sonra yeniden denenecek")
+                    self.invalidate_topology_cache()
                     started_at = time.monotonic() + 0.5
                     pending = asyncio.ensure_future(self._grab_next(0.5))
                     continue
+
+                raw_size = (acquired.raw.width, acquired.raw.height)
+                current_mon = self.current_topology().selected_monitor
+                current_geom = (current_mon.index, current_mon.width, current_mon.height)
+                raw_changed = self._last_raw_size is not None and raw_size != self._last_raw_size
+                geom_changed = self._last_meta_geometry is not None and current_geom != self._last_meta_geometry
+                self._last_raw_size = raw_size
+                if raw_changed or geom_changed:
+                    self.invalidate_topology_cache()
+                    self.capturer.reset_delta_state()
+                    await self._broadcast_meta()
 
                 next_start = max(time.monotonic(), started_at + self._frame_interval())
                 started_at = next_start

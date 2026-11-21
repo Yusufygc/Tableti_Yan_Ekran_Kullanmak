@@ -204,3 +204,135 @@ def test_project_service_stop_streaming_disables_active_virtual_display(monkeypa
 
     svc.stop_streaming()
     assert calls == ["disabled"]
+
+
+def test_stream_server_live_orientation_change_broadcasts_new_meta() -> None:
+    class _DynamicGrabber:
+        def __init__(self, state: dict[str, bool]) -> None:
+            self.state = state
+            self.counter = 0
+
+        def grab(self, _monitor: display_manager.MonitorInfo) -> screen_capture.RawFrame:
+            self.counter += 1
+            w, h = (40, 64) if self.state["portrait"] else (64, 40)
+            color = (self.counter * 37) % 255
+            return screen_capture.RawFrame(w, h, bytes([color, 120, 200] * (w * h)), "RGB")
+
+    async def _run() -> None:
+        state = {"portrait": False}
+
+        def dynamic_topology(preferred_index: int = 2) -> display_manager.DisplayTopologyResult:
+            w, h = (1200, 1920) if state["portrait"] else (1920, 1200)
+            vd = display_manager.VirtualDesktopGeometry(left=0, top=0, width=2560 + w, height=max(1600, h))
+            mon = display_manager.MonitorInfo(
+                index=preferred_index, left=2560, top=0, width=w, height=h, is_primary=False
+            )
+            return display_manager.DisplayTopologyResult(
+                virtual_desktop=vd,
+                monitors=(mon,),
+                selected_monitor=mon,
+                is_third_screen_ready=False,
+                warning_message=None,
+            )
+
+        def change_orientation(portrait: bool) -> bool:
+            state["portrait"] = portrait
+            return True
+
+        cfg = app_settings.AppSettings(monitor_index=2, host="127.0.0.1", port=8765, target_fps=60)
+        srv = stream_server.StreamServer(
+            settings=cfg,
+            capturer=screen_capture.ScreenCapturer(grabber=_DynamicGrabber(state)),
+            injector=input_injector.TouchInputInjector(sender=lambda _cmd: None, enabled=True),
+            topology_provider=dynamic_topology,
+            orientation_changer=change_orientation,
+        )
+
+        async with TestServer(srv.create_app()) as test_srv, TestClient(test_srv) as client:
+            async with client.ws_connect("/ws") as ws:
+                first = json.loads((await ws.receive(timeout=2.0)).data)
+                assert first["width"] == 1920 and first["height"] == 1200
+                assert first["orientation"] == "landscape"
+
+                # Tablet HUD'dan dikey komutu gönderilince meta güncellenmeli
+                await ws.send_str(json.dumps({"type": "config", "orientation": "portrait"}))
+                got_portrait_meta = False
+                for _ in range(15):
+                    msg = await ws.receive(timeout=2.0)
+                    if msg.type == WSMsgType.TEXT:
+                        payload = json.loads(msg.data)
+                        if payload.get("type") == "meta" and payload.get("orientation") == "portrait":
+                            assert payload["width"] == 1200 and payload["height"] == 1920
+                            got_portrait_meta = True
+                            break
+                assert got_portrait_meta, "Dikey komutundan sonra yeni meta gönderilmeli"
+                assert srv.settings.orientation == "portrait"
+
+                # Harici (Windows / masaüstü paneli) yön değişimi canlı yayında otomatik meta yaymalı
+                state["portrait"] = False
+                srv.invalidate_topology_cache()
+                got_landscape_meta = False
+                for _ in range(25):
+                    msg = await ws.receive(timeout=2.0)
+                    if msg.type == WSMsgType.TEXT:
+                        payload = json.loads(msg.data)
+                        if payload.get("type") == "meta" and payload.get("orientation") == "landscape":
+                            assert payload["width"] == 1920 and payload["height"] == 1200
+                            got_landscape_meta = True
+                            break
+                assert got_landscape_meta, "Harici çözünürlük değişimi otomatik meta tetiklemeli"
+
+    asyncio.run(_run())
+
+
+def test_project_service_selects_active_vdd_across_two_and_three_screen_setups(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orig_list_monitors = display_manager.list_monitors
+    screen_count = {"n": 2}
+    orient_calls: list[bool] = []
+
+    def fake_list_monitors(raw_monitors=None):  # type: ignore[no-untyped-def]
+        if screen_count["n"] == 2:
+            raw = [
+                {"left": 0, "top": 0, "width": 4480, "height": 1600},
+                {"left": 0, "top": 0, "width": 2560, "height": 1600},
+                {"left": 2560, "top": 0, "width": 1920, "height": 1200},
+            ]
+        else:
+            raw = [
+                {"left": 0, "top": 0, "width": 7040, "height": 1600},
+                {"left": 0, "top": 0, "width": 2560, "height": 1600},
+                {"left": 2560, "top": 0, "width": 2560, "height": 1600},
+                {"left": 5120, "top": 0, "width": 1920, "height": 1200},
+            ]
+        return orig_list_monitors(raw_monitors=raw_monitors or raw)
+
+    monkeypatch.setattr(display_manager, "list_monitors", fake_list_monitors)
+    monkeypatch.setattr(display_manager, "is_virtual_display_active", lambda: True)
+    monkeypatch.setattr(display_manager, "get_virtual_display_rect", lambda: None)
+    monkeypatch.setattr(display_manager, "ensure_virtual_display_windows", lambda **_kwargs: True)
+    monkeypatch.setattr(
+        display_manager,
+        "set_display_orientation_windows",
+        lambda portrait=False, **_kwargs: orient_calls.append(portrait) or True,
+    )
+
+    svc = project_service.ProjectService(
+        capturer=screen_capture.ScreenCapturer(grabber=_FakeGrabber()),
+        injector=input_injector.TouchInputInjector(sender=lambda _cmd: None, enabled=True),
+    )
+    svc.update_preferences(monitor_index=2)
+    svc._settings.orientation = "portrait"
+
+    # 3 ekrana geçildiğinde ensure_virtual_display aktif VDD'yi (3. ekran) seçip dikey yönü uygulamalı
+    screen_count["n"] = 3
+    assert svc.ensure_virtual_display() is True
+    assert svc.settings.monitor_index == 3
+    assert orient_calls == [True]
+
+    # 2 ekrana dönüldüğünde select_virtual_display_if_active otomatik olarak 2. ekrana geçmeli
+    screen_count["n"] = 2
+    selected = svc.select_virtual_display_if_active()
+    assert selected is not None and selected.index == 2
+    assert svc.settings.monitor_index == 2

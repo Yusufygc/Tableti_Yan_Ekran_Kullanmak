@@ -54,3 +54,11 @@ Bu sayfa projede alınan teknik kararları, gerekçelerini ve reddedilen seçene
 - **Neden:** Tablet takılı değilken açık kalan sanal ekran (`1920x1200 @ %100`), fare imlecinin görünmeyen hayalet ekrana kaçmasına ve yüksek DPI laptop ekranlı masaüstü uygulamalarında çoklu-DPI karmaşasına yol açıyordu.
 - **Reddedilen Seçenek:** `DisplaySwitch.exe /internal` kullanmak — harici monitör + laptop ikili kurulumunda harici monitörü de kapatacağı için reddedildi.
 - İlgili: [[architecture]], [[log]].
+
+## Karar 10: 2/3 Ekran Bağımsız Sanal Ekran Seçimi, Dikey (Portrait) Yön ve Canlı Çözünürlük Senkronizasyonu
+- **Seçilen:**
+  1. `display_manager` sanal ekranı (`Root\MttVDD` / `VDD by MTT`) sıra numarasından bağımsız olarak cihaz kimliği ve masaüstü koordinatlarıyla (`find_virtual_display_device_name`, `get_virtual_display_rect`, `find_virtual_display_monitor`) tespit eder; 2 ekranlı (yalnızca laptop + tablet) veya 3 ekranlı kurulumlarda `ProjectService.select_virtual_display_if_active()` aktif sanal ekranı otomatik seçer ve gereksiz 3. ekran uyarılarını bastırır.
+  2. `set_display_orientation_windows()` yalnızca sanal ekran (veya ikincil ekran; ana ekran korunur) üzerinde `ChangeDisplaySettingsExW` ile önce doğal çözünürlük kipinde (`1920x1200` ↔ `1200x1920`, `DMDO_DEFAULT`), gerekirse `DMDO_90` döndürme kipinde Yatay/Dikey geçiş yapar ve tercih `settings.json` (`orientation`) içinde saklanır.
+  3. `StreamServer` `meta` mesajına `orientation` ekler, `"config"` içinden `orientation` değişimini destekler ve canlı yayında çözünürlük/yön değiştiğinde otomatik yeni `meta` yayınlar; `index.html` gelen karenin gerçek en-boy oranına göre `<canvas>` boyutunu anında günceller.
+- **Neden:** Harici monitör olmadan yalnızca laptop + tablet kullanıldığında `monitor_index` kayması ve uyarı logu oluşmaması, tableti dikey kullanabilmek ve canlı yön değişiminde `<canvas>` sündürme hatasını önlemek için.
+- İlgili: [[architecture]], [[testing]], [[log]].

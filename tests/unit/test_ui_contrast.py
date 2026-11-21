@@ -51,6 +51,7 @@ def test_tablet_html_accessibility_and_offline_readiness() -> None:
 
     # Erişilebilirlik öznitelikleri ve klavye odak halkası kontrolü
     assert 'aria-label="3. Ekran Kontrolleri"' in content
+    assert 'id="orientBtn"' in content
     assert ":focus-visible" in content
     assert 'tabindex="0"' in content
 
@@ -125,6 +126,7 @@ def test_qml_layout_viewmodel_bridge_and_accessibility() -> None:
             "refreshMonitorsButton",
             "extendDisplaysButton",
             "installVddButton",
+            "toggleOrientationButton",
             "modeAutoButton",
             "modeReadingButton",
             "modeVideoButton",
@@ -215,5 +217,48 @@ def test_two_screen_active_vdd_topology_message_and_close_button(monkeypatch) ->
         vdd_btn = root_obj.findChild(QObject, "installVddButton")
         assert vdd_btn is not None
         assert vdd_btn.property("text") == "3. Sanal Ekranı Kapat (VDD)"
+    finally:
+        win._on_quit()
+
+
+def test_orientation_button_updates_with_portrait_topology(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.core import display_manager
+
+    state = {"portrait": False}
+    orig_list_monitors = display_manager.list_monitors
+
+    def fake_list_monitors(raw_monitors=None):  # type: ignore[no-untyped-def]
+        w, h = (1200, 1920) if state["portrait"] else (1920, 1200)
+        raw_two = [
+            {"left": 0, "top": 0, "width": 2560 + w, "height": max(1600, h)},
+            {"left": 0, "top": 0, "width": 2560, "height": 1600},
+            {"left": 2560, "top": 0, "width": w, "height": h},
+        ]
+        return orig_list_monitors(raw_monitors=raw_monitors or raw_two)
+
+    def fake_set_orient(portrait: bool, target_monitor=None, user32=None) -> bool:  # type: ignore[no-untyped-def]
+        state["portrait"] = portrait
+        return True
+
+    monkeypatch.setattr(display_manager, "list_monitors", fake_list_monitors)
+    monkeypatch.setattr(display_manager, "is_virtual_display_active", lambda: True)
+    monkeypatch.setattr(display_manager, "set_display_orientation_windows", fake_set_orient)
+
+    svc = ProjectService()
+    win = ControllerWindow(service=svc)
+    try:
+        roots = win.engine.rootObjects()
+        root_obj = roots[0]
+        orient_btn = root_obj.findChild(QObject, "toggleOrientationButton")
+        assert orient_btn is not None
+        win.app.processEvents()
+        assert win.view_model.isPortrait is False
+        assert "Yatay" in str(orient_btn.property("text"))
+
+        assert svc.set_monitor_orientation(portrait=True) is True
+        win.view_model.refreshTopology()
+        win.app.processEvents()
+        assert win.view_model.isPortrait is True
+        assert "Dikey" in str(orient_btn.property("text"))
     finally:
         win._on_quit()
