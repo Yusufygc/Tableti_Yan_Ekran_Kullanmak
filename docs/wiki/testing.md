@@ -7,8 +7,8 @@ Bu sayfa [[index]] içindeki test mimarisini ve [[rules]] kurallarını zorunlu 
 - Yerel ve CI koşularında `python -X warn_default_encoding -m pytest -q` komutu kullanılarak `encoding="utf-8"` unutulmuş her dosya işlemi anında yakalanır.
 
 ## 2. Kullanıcı Verisi Yalıtımı (`tests/conftest.py`)
-- `autouse=True` olan `isolated_app_environment` fixture'ı ile `app_settings` ve `logging_config` yolları her testte `tmp_path_factory` altındaki geçici klasörlere yönlendirilir; sanal ekran ve yön değiştirme Win32 çağrıları yalıtılır.
-- Testler gerçek kullanıcı klasörüne (`~/.tabscreen_usb`) asla dokunmaz.
+- `autouse=True` olan `isolated_app_environment` fixture'ı ile `app_settings` ve `logging_config` yolları her testte `tmp_path_factory` altındaki geçici klasörlere yönlendirilir; sanal ekran (`is_virtual_display_active`, `is_virtual_display_installed`, `_disable_vdd_via_display_config`), yön değiştirme Win32 çağrıları ve `adb_manager.find_safe_adb_executable` yalıtılır.
+- Testler gerçek kullanıcı klasörüne (`~/.tabscreen_usb`) ve gerçek ADB/VDD süreçlerine asla dokunmaz.
 
 ## 3. Mimari Bekçi Testleri (`tests/unit/`)
 | Test Dosyası | Denetlediği Kural |

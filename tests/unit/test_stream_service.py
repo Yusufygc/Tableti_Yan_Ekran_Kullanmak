@@ -185,9 +185,35 @@ def test_stream_server_idle_timeout_fires_and_cancels_on_reconnect() -> None:
     asyncio.run(_run())
 
 
+def test_stream_server_idle_timeout_fires_when_no_client_ever_connects() -> None:
+    async def _run() -> None:
+        timeouts: list[int] = []
+        cfg = app_settings.AppSettings(monitor_index=3, host="127.0.0.1", port=0, target_fps=60)
+        srv = stream_server.StreamServer(
+            settings=cfg,
+            capturer=screen_capture.ScreenCapturer(grabber=_FakeGrabber()),
+            injector=input_injector.TouchInputInjector(sender=lambda _cmd: None, enabled=True),
+            topology_provider=_fake_topology,
+            on_idle_timeout=lambda: timeouts.append(1),
+            idle_disconnect_sec=0.05,
+        )
+        await srv.start()
+        try:
+            for _ in range(25):
+                if timeouts:
+                    break
+                await asyncio.sleep(0.02)
+            assert len(timeouts) == 1
+        finally:
+            await srv.stop()
+
+    asyncio.run(_run())
+
+
 def test_project_service_stop_streaming_disables_active_virtual_display(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     monkeypatch.setattr(display_manager, "is_virtual_display_active", lambda: True)
+    monkeypatch.setattr(display_manager, "is_virtual_display_installed", lambda: False)
     monkeypatch.setattr(
         display_manager,
         "disconnect_virtual_display_windows",
@@ -202,6 +228,13 @@ def test_project_service_stop_streaming_disables_active_virtual_display(monkeypa
     svc.stop_streaming(disable_virtual_display=False)
     assert calls == []
 
+    svc.stop_streaming()
+    assert calls == ["disabled"]
+
+    # Aktif değil ama sürücü düğümü hâlâ yüklüyken de kaldırma tetiklenmeli
+    calls.clear()
+    monkeypatch.setattr(display_manager, "is_virtual_display_active", lambda: False)
+    monkeypatch.setattr(display_manager, "is_virtual_display_installed", lambda: True)
     svc.stop_streaming()
     assert calls == ["disabled"]
 

@@ -2,6 +2,20 @@
 
 Bu sayfa [[index]] kapsamında projede yapılan tüm önemli değişiklikleri en yeni kayıt en üstte olacak şekilde listeler. Kurallar için [[rules]] sayfasına bakın.
 
+## [2026-11-27] UPDATE | Seçenek A (VDD Tam Kaldırma), Strict USB Kapısı ve Sıfır Arka Plan İzi
+- **Neden:** `SetDisplayConfig` ile yalnızca pasifleştirilen `VDD by MTT` aygıt düğümü (`ROOT\DISPLAY\0001`, `targetAvail=1`) sistemde kaldığı için monitör/uyku değişimlerinde hayalet `1920x1200` ekran masaüstüne geri bağlanabiliyordu; ayrıca tablet yokken yayın/sanal ekran açılabiliyor, `adb.exe` arka planda kalabiliyor, arayüz boşta her 1 sn'de `mss.MSS()` sorgusu yapıyor ve tekrarlayan uyarı logu `tabscreen.log` dosyasını şişiriyordu.
+- **Çekirdek (`src/core/display_manager.py`, `src/core/adb_manager.py`):**
+  - `find_virtual_display_device_name(..., include_detached=True)` ve `is_virtual_display_installed()` eklendi; `disconnect_virtual_display_windows()` **Seçenek A** olarak önce `3_ekran_kaldir.bat` (`nefconc.exe --remove-device-node`) ile cihaz düğümünü sistemden tamamen kaldırır, yalnızca kaldırılamazsa `SetDisplayConfig` pasifleştirmesine düşer.
+  - `inspect_topology()` aynı uyarıyı yalnızca durum değiştiğinde bir kez loglar (`_last_topology_warning`).
+  - `AdbManager.stop_server()` (`adb kill-server`) eklendi.
+- **Servis & Yayın Sunucusu (`src/services/stream_server.py`, `src/services/project_service.py`):**
+  - `StreamServer.start()` ilk tablet bağlantısı gelmezse de `idle_disconnect_sec` (30 sn) boşta kapanma zamanlayıcısını başlatır.
+  - `ProjectService.stop_streaming()` hem aktif hem yalnızca yüklü VDD düğümünü kaldırır; `_on_server_idle_timeout()` temizliğine `stop_adb_server()` eklendi.
+- **Arayüz & CLI (`src/ui/controller_app.py`, `src/ui/qml/Main.qml`, `src/app.py`):**
+  - `toggleStreaming()` ve `run_cli()` önce `setup_usb_tunnel()` ile hazır tablet doğrular; tablet yoksa VDD/yayın başlatılmaz ve `stop_adb_server()` çağrılır.
+  - `ControllerWindow._timer` (1 sn metrik polling) başlangıçta çalışmaz; `_sync_metrics_timer()` ile yalnızca yayın aktifken çalışır. `shutdown()` yüklü VDD düğümünü kaldırır ve ADB sunucusunu durdurur. `Main.qml` `installVddButton` düğmesi `isVirtualDisplayActive || isVirtualDisplayInstalled` durumunu dikkate alır.
+- **Doğrulama & Kurulu Kopya:** `tests/conftest.py`, `test_core_modules.py`, `test_stream_service.py` ve `test_ui_contrast.py` güncellendi; `ruff check .` ve `pytest -X warn_default_encoding -q` (`111 passed`) geçti; [[decisions]] Karar 9, [[architecture]] ve [[testing]] güncellendi.
+
 ## [2026-11-21] UPDATE | Python 3.13 & Pillow 13.0.0 Güvenlik Yükseltmesi ve Kararlı Exe Güncellemesi
 - **Pillow 13.0.0 Güvenlik Yükseltmesi:** `pip-audit` taramasında `pillow==12.3.0` üzerinde tespit edilen 42 güvenlik açığı (PYSEC/CVE), `pillow==13.0.0` sürümüne yükseltilerek sıfırlandı (`pip_audit -r requirements.txt` -> 0 açık).
 - **Python 3.13 Geçişi:** Pillow 13.0.0'ın Python 3.10 desteğini sonlandırması sebebiyle projenin çalışma ortamı, CI ve Release GitHub Actions iş akışları (`.github/workflows/ci.yml`, `.github/workflows/release.yml`), `requirements-lock.txt` ve sürüm paketleme bekçileri (`tests/unit/test_release_packaging.py`) Python 3.13'e geçirildi.

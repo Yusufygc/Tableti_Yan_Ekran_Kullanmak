@@ -49,11 +49,14 @@ Bu sayfa projede alınan teknik kararları, gerekçelerini ve reddedilen seçene
 - **Bilinen sınır:** SAC'lı makinede açılma ve CI özetinin yerelle eşitliği ilk Release'te elle doğrulanacak ([[surum-yayinlama]]); özet GitHub'dan geldiği için GitHub hesabı ele geçirilirse sahte güncelleme yayınlanabilir ([[guncelleme-sistemi]]).
 - İlgili: [[roadmap]], [[log]].
 
-## Karar 9: Kullanılmadığında Sanal 3. Ekranın (`VDD by MTT`) Otomatik Kapatılması
-- **Seçilen:** Yayın durdurulduğunda, uygulama kapatıldığında (`shutdown` / CLI `finally`) veya son tablet istemcisi ayrılıp 30 saniye boyunca yeniden bağlanmadığında (`StreamServer` `idle_disconnect_sec`), `disconnect_virtual_display_windows()` önce UAC istemeden Windows `SetDisplayConfig` CCD API ile yalnızca `VDD by MTT` yolunu devre dışı bırakır; başarısız olursa `3_ekran_kaldir.bat` ile kaldırır. Yayın yeniden başlatıldığında kapalıysa `ensure_virtual_display_windows()` otomatik açar.
-- **Neden:** Tablet takılı değilken açık kalan sanal ekran (`1920x1200 @ %100`), fare imlecinin görünmeyen hayalet ekrana kaçmasına ve yüksek DPI laptop ekranlı masaüstü uygulamalarında çoklu-DPI karmaşasına yol açıyordu.
-- **Reddedilen Seçenek:** `DisplaySwitch.exe /internal` kullanmak — harici monitör + laptop ikili kurulumunda harici monitörü de kapatacağı için reddedildi.
-- İlgili: [[architecture]], [[log]].
+## Karar 9: Kullanılmadığında Sanal 3. Ekranın (`VDD by MTT`) Tamamen Kaldırılması (Seçenek A) ve Strict USB Kapısı
+- **Seçilen:**
+  1. **Seçenek A (`Root\MttVDD` cihaz düğümünün kaldırılması):** Yayın durdurulduğunda, uygulama kapatıldığında (`shutdown` / CLI `finally`) veya son/hiç bağlanmamış tablet için `idle_disconnect_sec` (30 sn) dolduğunda, `disconnect_virtual_display_windows()` önce `3_ekran_kaldir.bat` (`nefconc.exe --remove-device-node`) ile `Root\MttVDD` cihaz düğümünü Windows'tan tamamen kaldırır; UAC reddedilirse veya kaldırılamazsa UAC'siz `SetDisplayConfig` CCD API ile yolu pasifleştirmeye düşer. Yayın başlatıldığında kapalıysa `ensure_virtual_display_windows()` otomatik kurup açar.
+  2. **Strict USB Kapısı ve Başlangıç Zaman Aşımı:** `toggleStreaming()` ve `run_cli()` önce `setup_usb_tunnel()` ile hazır USB tablet doğrular; tablet bağlı değilse sanal ekranı açmaz ve yayın sunucusunu başlatmaz. `StreamServer.start()` ilk bağlantıyı beklerken de `idle_disconnect_sec` zamanlayıcısını kurar.
+  3. **Sıfır Arka Plan İzi (`adb kill-server` + Boşta Polling'in Durdurulması):** Yayın durdurulduğunda ve uygulama kapandığında `AdbManager.stop_server()` (`adb kill-server`) çalıştırılır. `ControllerWindow` 1 sn metrik/topoloji zamanlayıcısı yalnızca yayın aktifken çalışır (`_sync_metrics_timer`); aynı topoloji uyarısı loga yalnızca durum değiştiğinde bir kez yazılır.
+- **Neden:** Yalnızca `SetDisplayConfig` ile yolu pasifleştirmek (`active=False`), `ROOT\DISPLAY\0001` (`targetAvail=1`) aygıtını ve `WUDFHost.exe` sürücüsünü sistemde bırakıyor ve monitör tak-çıkar/uyku dönüşlerinde Windows'un `1920x1200` sanal ekranı masaüstüne kendiliğinden geri eklemesine yol açabiliyordu. Ayrıca tablet yokken açılan sanal ekran, kapanmayan `adb.exe` arka plan süreci ve boşta 1 sn'lik `mss.MSS()` taraması uygulama kapalı/boşta iken gereksiz sistem yükü oluşturuyordu.
+- **Reddedilen Seçenek:** `DisplaySwitch.exe /internal` (harici monitörü kapatır) ve yalnızca UAC'siz `SetDisplayConfig` pasifleştirmeyi birincil yol tutmak (aygıt düğümünü sistemde bıraktığı için reddedildi; yalnızca UAC reddi için yedek olarak korundu).
+- İlgili: [[architecture]], [[testing]], [[log]].
 
 ## Karar 10: 2/3 Ekran Bağımsız Sanal Ekran Seçimi, Dikey (Portrait) Yön ve Canlı Çözünürlük Senkronizasyonu
 - **Seçilen:**

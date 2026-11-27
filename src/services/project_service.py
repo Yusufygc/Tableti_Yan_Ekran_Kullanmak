@@ -34,6 +34,7 @@ class ServiceRuntimeSnapshot:
     mode: str
     touch_enabled: bool
     is_virtual_display_active: bool = False
+    is_virtual_display_installed: bool = False
     is_portrait: bool = False
 
 
@@ -104,8 +105,12 @@ class ProjectService:
         """Sanal ekranın (VDD) şu an masaüstüne bağlı olup olmadığını döndürür."""
         return display_manager.is_virtual_display_active()
 
+    def is_virtual_display_installed(self) -> bool:
+        """Sanal ekran sürücü düğümünün (Root\\MttVDD) Windows'ta yüklü olup olmadığını döndürür."""
+        return display_manager.is_virtual_display_installed()
+
     def remove_virtual_display(self) -> bool:
-        """Sanal ekranı (VDD) devre dışı bırakır veya kaldırır."""
+        """Sanal ekranı (VDD) tamamen kaldırır veya pasifleştirir."""
         return display_manager.disconnect_virtual_display_windows()
 
     def ensure_virtual_display(self) -> bool:
@@ -143,6 +148,10 @@ class ProjectService:
     def remove_usb_tunnel(self, serial: str | None = None) -> bool:
         """USB tünelini kaldırır."""
         return self._adb.remove_reverse_tunnel(port=self._settings.port, serial=serial)
+
+    def stop_adb_server(self) -> bool:
+        """Arka planda çalışan ADB sunucusunu kapatır."""
+        return self._adb.stop_server()
 
     def open_on_tablet(self, serial: str | None = None) -> bool:
         """Tablette http://127.0.0.1:<port> ekranını otomatik açar."""
@@ -220,11 +229,12 @@ class ProjectService:
             return f"http://{self._settings.host}:{self._settings.port}"
 
     def _on_server_idle_timeout(self) -> None:
-        """Tablet bağlantısı kesilip boşta kalınca yayın ve sanal ekranı arka planda kapatır."""
+        """Tablet bağlantısı kesilip boşta kalınca yayın, sanal ekran ve ADB sunucusunu kapatır."""
 
         def _auto_cleanup() -> None:
             self.stop_streaming(disable_virtual_display=True)
             self.remove_usb_tunnel()
+            self.stop_adb_server()
 
         threading.Thread(target=_auto_cleanup, name="TabScreenIdleCleanup", daemon=True).start()
 
@@ -238,7 +248,9 @@ class ProjectService:
             self._thread = None
             self._loop = None
             self._server = None
-        if disable_virtual_display and display_manager.is_virtual_display_active():
+        if disable_virtual_display and (
+            display_manager.is_virtual_display_active() or display_manager.is_virtual_display_installed()
+        ):
             display_manager.disconnect_virtual_display_windows()
 
     # --- Uygulama içi güncelleme (arayüz yalnızca bu cepheyi kullanır) ---
@@ -298,5 +310,6 @@ class ProjectService:
             mode=self._settings.mode,
             touch_enabled=self._injector.enabled,
             is_virtual_display_active=self.is_virtual_display_active(),
+            is_virtual_display_installed=self.is_virtual_display_installed(),
             is_portrait=topo.selected_monitor.is_portrait,
         )

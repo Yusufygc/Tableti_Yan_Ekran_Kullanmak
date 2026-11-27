@@ -508,6 +508,8 @@ class StreamServer:
         self._site = web.TCPSite(self._runner, host=self.settings.host, port=self.settings.port)
         await self._site.start()
         logger.info("Yayın sunucusu başlatıldı: http://%s:%d", self.settings.host, self.settings.port)
+        if self._on_idle_timeout is not None and not self._clients:
+            self._schedule_idle_shutdown()
 
     async def stop(self) -> None:
         """Sunucuyu ve aktif bağlantıları güvenli şekilde kapatır."""

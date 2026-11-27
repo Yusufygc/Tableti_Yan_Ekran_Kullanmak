@@ -286,3 +286,23 @@ class AdbManager:
             logger.warning("Tablette URL açılamadı: %s", exc)
             return False
 
+    def stop_server(self) -> bool:
+        """Arka planda çalışan yerel ADB daemon sürecini (`adb kill-server`) kapatır."""
+        if not self._adb_executable:
+            return False
+        try:
+            proc = self._runner(
+                [self._adb_executable, "kill-server"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+                check=False,
+                creationflags=self._no_window_flag,
+            )
+            return proc.returncode == 0
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("ADB sunucusu kapatılamadı: %s", exc)
+            return False
+

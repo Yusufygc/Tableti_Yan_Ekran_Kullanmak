@@ -17,6 +17,7 @@ import mss
 from src.core import app_paths
 
 logger = logging.getLogger(__name__)
+_last_topology_warning: str | None = None
 
 _DISPLAY_DEVICE_ATTACHED_TO_DESKTOP = 0x00000001
 _QDC_ONLY_ACTIVE_PATHS = 0x00000002
@@ -271,12 +272,17 @@ def inspect_topology(
                 f"Geçici olarak Ekran {selected.index} seçildi. Bağımsız 3. ekran için Sanal Ekran Sürücüsü (VDD) "
                 "etkinleştirilmeli ve Windows 'Masaüstünü bu ekrana genişlet' modunda olmalıdır."
             )
-            logger.warning(warning)
     elif not is_third_ready and preferred_index < 3 and not is_virtual_display_active():
         warning = (
             f"Sistemde şu an {len(monitors)} ekran algılandı. 3 ekranlı kurulum için sanal ekran sürücüsü "
             "eklenebilir."
         )
+
+    global _last_topology_warning
+    if warning != _last_topology_warning:
+        if warning is not None:
+            logger.warning(warning)
+        _last_topology_warning = warning
 
     return DisplayTopologyResult(
         virtual_desktop=virtual_desktop,
@@ -351,8 +357,11 @@ def _win32_user32(user32: Any | None = None) -> Any | None:
     return ctypes.windll.user32
 
 
-def find_virtual_display_device_name(user32: Any | None = None) -> str | None:
-    """Masaüstüne bağlı VDD by MTT sanal ekranının Windows cihaz adını (örn. \\\\.\\DISPLAY3) döndürür."""
+def find_virtual_display_device_name(
+    user32: Any | None = None,
+    include_detached: bool = False,
+) -> str | None:
+    """Masaüstüne bağlı (veya `include_detached=True` ise ayrılmış) VDD by MTT cihaz adını döndürür."""
     api = _win32_user32(user32)
     if api is None:
         return None
@@ -364,7 +373,7 @@ def find_virtual_display_device_name(user32: Any | None = None) -> str | None:
             if not api.EnumDisplayDevicesW(None, adapter_idx, ctypes.byref(adapter), 0):
                 break
             adapter_idx += 1
-            if not (adapter.StateFlags & _DISPLAY_DEVICE_ATTACHED_TO_DESKTOP):
+            if not include_detached and not (adapter.StateFlags & _DISPLAY_DEVICE_ATTACHED_TO_DESKTOP):
                 continue
             adapter_id = adapter.DeviceID.lower()
             adapter_str = adapter.DeviceString.lower()
@@ -435,6 +444,11 @@ def find_virtual_display_monitor(monitors: Sequence[MonitorInfo]) -> MonitorInfo
 def is_virtual_display_active() -> bool:
     """Windows üzerinde sanal ekranın (MttVDD / VDD by MTT) masaüstüne bağlı olup olmadığını döndürür."""
     return find_virtual_display_device_name() is not None
+
+
+def is_virtual_display_installed(user32: Any | None = None) -> bool:
+    """Sanal ekran sürücü düğümünün (bağlı veya masaüstünden ayrılmış) Windows'ta yüklü olup olmadığını döndürür."""
+    return find_virtual_display_device_name(user32=user32, include_detached=True) is not None
 
 
 def _find_display_device_by_pos(api: Any, left: int, top: int) -> str | None:
@@ -627,16 +641,21 @@ def disconnect_virtual_display_windows(
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
     active_checker: Callable[[], bool] | None = None,
     config_disabler: Callable[[], bool] | None = None,
+    installed_checker: Callable[[], bool] | None = None,
 ) -> bool:
-    """Sanal ekranı (önce UAC'siz DisplayConfig, gerekirse cihaz kaldırma betiğiyle) kapatır."""
+    """Seçenek A: önce sanal ekran cihaz düğümünü tamamen kaldırır, kaldırılamazsa DisplayConfig ile pasifleştirir."""
     check_active = active_checker or is_virtual_display_active
+    check_installed = installed_checker or (is_virtual_display_installed if active_checker is None else active_checker)
     disable_cfg = config_disabler or _disable_vdd_via_display_config
-    if not check_active():
+    if not check_active() and not check_installed():
         return True
-    if disable_cfg() and not check_active():
-        logger.info("3. Sanal Ekran (VDD) DisplayConfig ile kapatıldı.")
+    if remove_virtual_display_windows(runner=runner) and not check_active():
+        logger.info("3. Sanal Ekran (VDD) cihaz düğümü sistemden tamamen kaldırıldı.")
         return True
-    return remove_virtual_display_windows(runner=runner)
+    if check_active() and disable_cfg() and not check_active():
+        logger.info("3. Sanal Ekran (VDD) DisplayConfig ile pasifleştirildi.")
+        return True
+    return False
 
 
 def ensure_virtual_display_windows(

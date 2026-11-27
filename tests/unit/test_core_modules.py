@@ -10,6 +10,7 @@ import pytest
 from src.core import adb_manager, display_manager, input_injector, screen_capture
 
 _REAL_SET_DISPLAY_ORIENTATION = display_manager.set_display_orientation_windows
+_REAL_IS_VIRTUAL_DISPLAY_INSTALLED = display_manager.is_virtual_display_installed
 
 
 class _FakeGrabber:
@@ -130,6 +131,17 @@ def test_adb_manager_tunnel_success_and_unauthorized_failure() -> None:
     assert status_unauth.success is False
     assert "unauthorized" in status_unauth.message
 
+    # stop_server adb kill-server çağırmalı
+    kill_cmds: list[list[str]] = []
+
+    def fake_runner_kill(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        kill_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    mgr_kill = adb_manager.AdbManager(adb_executable=r"C:\Android\adb.exe", runner=fake_runner_kill)
+    assert mgr_kill.stop_server() is True
+    assert kill_cmds == [[r"C:\Android\adb.exe", "kill-server"]]
+
 
 def test_remove_and_disconnect_virtual_display_windows() -> None:
     commands: list[list[str]] = []
@@ -146,39 +158,90 @@ def test_remove_and_disconnect_virtual_display_windows() -> None:
     assert any("3_ekran_kaldir.bat" in part for part in commands[-1])
     assert display_manager.remove_virtual_display_windows(runner=fake_runner_fail) is False
 
-    # Sanal ekran zaten kapalıysa hiçbir araç çağrılmadan True dönmeli
+    # Sanal ekran ne aktif ne yüklüyse hiçbir araç çağrılmadan True dönmeli
     commands.clear()
     assert (
         display_manager.disconnect_virtual_display_windows(
             runner=fake_runner_ok,
             active_checker=lambda: False,
+            installed_checker=lambda: False,
             config_disabler=lambda: (_ for _ in ()).throw(AssertionError("çağrılmamalı")),
-        )
-        is True
-    )
-
-    # DisplayConfig yolu başarılıysa kaldırma betiğine düşmemeli
-    states = iter([True, False])
-    assert (
-        display_manager.disconnect_virtual_display_windows(
-            runner=fake_runner_ok,
-            active_checker=lambda: next(states),
-            config_disabler=lambda: True,
         )
         is True
     )
     assert commands == []
 
-    # DisplayConfig başarısız olursa 3_ekran_kaldir.bat geri dönüşüne geçmeli
+    # Seçenek A: önce 3_ekran_kaldir.bat çağrılır, başarılıysa DisplayConfig'e düşmez
+    states = iter([True, False])
     assert (
         display_manager.disconnect_virtual_display_windows(
             runner=fake_runner_ok,
-            active_checker=lambda: True,
-            config_disabler=lambda: False,
+            active_checker=lambda: next(states),
+            installed_checker=lambda: True,
+            config_disabler=lambda: (_ for _ in ()).throw(AssertionError("çağrılmamalı")),
         )
         is True
     )
     assert len(commands) == 1
+    assert any("3_ekran_kaldir.bat" in part for part in commands[0])
+
+    # Aktif değil ama düğüm hâlâ yüklüyse de kaldırma betiği çalışmalı
+    commands.clear()
+    assert (
+        display_manager.disconnect_virtual_display_windows(
+            runner=fake_runner_ok,
+            active_checker=lambda: False,
+            installed_checker=lambda: True,
+            config_disabler=lambda: (_ for _ in ()).throw(AssertionError("çağrılmamalı")),
+        )
+        is True
+    )
+    assert len(commands) == 1
+
+    # Kaldırma betiği başarısız olursa ve ekran hâlâ aktifse DisplayConfig yedeğine düşmeli
+    commands.clear()
+    states_fb = iter([True, True, False])
+    assert (
+        display_manager.disconnect_virtual_display_windows(
+            runner=fake_runner_fail,
+            active_checker=lambda: next(states_fb),
+            installed_checker=lambda: True,
+            config_disabler=lambda: True,
+        )
+        is True
+    )
+    assert len(commands) == 1
+
+
+def test_is_virtual_display_installed_detects_detached_vdd() -> None:
+    class _DetachedUser32:
+        def EnumDisplayDevicesW(self, dev_name: str | None, idx: int, dev_ptr: object, _flags: int) -> int:
+            dev = ctypes.cast(dev_ptr, ctypes.POINTER(display_manager._DISPLAY_DEVICEW)).contents
+            if dev_name is None and idx == 0:
+                dev.DeviceName = r"\\.\DISPLAY9"
+                dev.DeviceID = "Root\\MttVDD"
+                dev.DeviceString = "Virtual Display Driver"
+                dev.StateFlags = 0  # Masaüstüne bağlı değil (Flags=0x0)
+                return 1
+            return 0
+
+    fake = _DetachedUser32()
+    assert display_manager.find_virtual_display_device_name(user32=fake, include_detached=False) is None
+    assert _REAL_IS_VIRTUAL_DISPLAY_INSTALLED(user32=fake) is True
+
+
+def test_inspect_topology_logs_warning_only_on_change(caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(display_manager, "_last_topology_warning", None)
+    raw_two = [
+        {"left": 0, "top": 0, "width": 4480, "height": 1600},
+        {"left": 0, "top": 0, "width": 2560, "height": 1600},
+        {"left": 2560, "top": 0, "width": 1920, "height": 1080},
+    ]
+    with caplog.at_level("WARNING"):
+        display_manager.inspect_topology(preferred_index=3, raw_monitors=raw_two)
+        display_manager.inspect_topology(preferred_index=3, raw_monitors=raw_two)
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
 
 
 def test_ensure_virtual_display_windows_prefers_extend_before_install() -> None:

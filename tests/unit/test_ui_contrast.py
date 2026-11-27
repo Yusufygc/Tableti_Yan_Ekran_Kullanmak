@@ -78,6 +78,7 @@ def test_qml_layout_viewmodel_bridge_and_accessibility() -> None:
     svc = ProjectService()
     win = ControllerWindow(service=svc)
     try:
+        assert not win._timer.isActive()
         roots = win.engine.rootObjects()
         assert len(roots) == 1
         root_obj = roots[0]
@@ -167,22 +168,72 @@ def test_qml_layout_viewmodel_bridge_and_accessibility() -> None:
 
 
 def test_controller_viewmodel_shutdown_disables_active_virtual_display(monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    from src.core import display_manager
+    from src.core import adb_manager, display_manager
     from src.ui.controller_app import ControllerViewModel
 
     disabled_calls: list[str] = []
+    adb_stops: list[bool] = []
     monkeypatch.setattr(display_manager, "is_virtual_display_active", lambda: True)
+    monkeypatch.setattr(display_manager, "is_virtual_display_installed", lambda: True)
     monkeypatch.setattr(
         display_manager,
         "disconnect_virtual_display_windows",
         lambda **_kwargs: disabled_calls.append("closed") or True,
     )
+    monkeypatch.setattr(adb_manager.AdbManager, "stop_server", lambda _self: adb_stops.append(True) or True)
 
     svc = ProjectService()
     vm = ControllerViewModel(service=svc)
     assert vm.isVirtualDisplayActive is True
+    assert vm.isVirtualDisplayInstalled is True
     vm.shutdown()
     assert disabled_calls == ["closed"]
+    assert adb_stops == [True]
+
+    # Ekran aktif değil ama sürücü düğümü hâlâ yüklüyse de shutdown kaldırma ve adb stop çağırmalı
+    disabled_calls.clear()
+    adb_stops.clear()
+    monkeypatch.setattr(display_manager, "is_virtual_display_active", lambda: False)
+    monkeypatch.setattr(display_manager, "is_virtual_display_installed", lambda: True)
+    vm.shutdown()
+    assert disabled_calls == ["closed"]
+    assert adb_stops == [True]
+
+
+def test_controller_viewmodel_toggle_streaming_blocks_without_usb_tablet(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.core import adb_manager
+    from src.ui.controller_app import ControllerViewModel
+
+    svc = ProjectService()
+    vdd_calls: list[str] = []
+    stream_calls: list[str] = []
+    adb_stops: list[str] = []
+
+    monkeypatch.setattr(
+        svc,
+        "setup_usb_tunnel",
+        lambda serial=None: adb_manager.AdbTunnelStatus(
+            success=False, adb_path="adb.exe", device_serial=None, port=8765, message="Tablet yok"
+        ),
+    )
+    monkeypatch.setattr(svc, "ensure_virtual_display", lambda: vdd_calls.append("vdd") or True)
+    monkeypatch.setattr(svc, "start_streaming", lambda: stream_calls.append("start") or "http://127.0.0.1:8765")
+    monkeypatch.setattr(svc, "stop_adb_server", lambda: adb_stops.append("stopped") or True)
+
+    vm = ControllerViewModel(service=svc)
+    vm.toggleStreaming()
+    for worker in list(vm._active_workers):
+        worker.wait(3000)
+    from PySide6.QtGui import QGuiApplication
+
+    app = QGuiApplication.instance()
+    if app is not None:
+        app.processEvents()
+
+    assert vdd_calls == []
+    assert stream_calls == []
+    assert adb_stops == ["stopped"]
+    assert "başlatılmadı" in vm.statusText
 
 
 def test_two_screen_active_vdd_topology_message_and_close_button(monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -205,6 +256,7 @@ def test_two_screen_active_vdd_topology_message_and_close_button(monkeypatch) ->
     svc = ProjectService()
     win = ControllerWindow(service=svc)
     try:
+        assert not win._timer.isActive()
         roots = win.engine.rootObjects()
         assert len(roots) == 1
         root_obj = roots[0]
@@ -247,6 +299,7 @@ def test_orientation_button_updates_with_portrait_topology(monkeypatch) -> None:
     svc = ProjectService()
     win = ControllerWindow(service=svc)
     try:
+        assert not win._timer.isActive()
         roots = win.engine.rootObjects()
         root_obj = roots[0]
         orient_btn = root_obj.findChild(QObject, "toggleOrientationButton")

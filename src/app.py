@@ -34,6 +34,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def run_cli(service: ProjectService) -> int:
     tunnel_res = service.setup_usb_tunnel()
     print(f"[ADB USB] {tunnel_res.message}")
+    if not tunnel_res.success:
+        service.stop_adb_server()
+        print("[KAPATILDI] Tablet USB üzerinden bağlı olmadığı için sanal ekran ve yayın başlatılmadı.")
+        return 1
+
+    if not service.get_topology().is_third_screen_ready and not service.is_virtual_display_active():
+        service.ensure_virtual_display()
+    service.select_virtual_display_if_active()
 
     topo = service.get_topology()
     for mon in topo.monitors:
@@ -60,7 +68,8 @@ def run_cli(service: ProjectService) -> int:
     finally:
         service.stop_streaming(disable_virtual_display=True)
         service.remove_usb_tunnel()
-        print("\n[KAPATILDI] Yayın, sanal ekran ve USB tüneli temizlendi.")
+        service.stop_adb_server()
+        print("\n[KAPATILDI] Yayın, sanal ekran, USB tüneli ve ADB sunucusu temizlendi.")
     return 0
 
 

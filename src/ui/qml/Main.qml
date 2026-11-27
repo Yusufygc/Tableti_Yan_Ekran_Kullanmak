@@ -351,13 +351,14 @@ ApplicationWindow {
 
                         ActionButton {
                             objectName: "installVddButton"
-                            text: (viewModel && viewModel.isVirtualDisplayActive) ? "3. Sanal Ekranı Kapat (VDD)" : "3. Sanal Ekranı Kur (VDD)"
-                            primary: !(viewModel && viewModel.isVirtualDisplayActive)
-                            warningStyle: (viewModel && viewModel.isVirtualDisplayActive)
+                            readonly property bool vddPresent: Boolean(viewModel && (viewModel.isVirtualDisplayActive || viewModel.isVirtualDisplayInstalled))
+                            text: vddPresent ? "3. Sanal Ekranı Kapat (VDD)" : "3. Sanal Ekranı Kur (VDD)"
+                            primary: !vddPresent
+                            warningStyle: vddPresent
                             boldText: true
                             onActivated: {
                                 if (!viewModel) return
-                                if (viewModel.isVirtualDisplayActive) {
+                                if (vddPresent) {
                                     viewModel.removeVirtualDisplay()
                                 } else {
                                     viewModel.installVirtualDisplay()

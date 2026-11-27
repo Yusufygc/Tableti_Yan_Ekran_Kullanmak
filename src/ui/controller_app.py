@@ -80,6 +80,7 @@ class ControllerViewModel(QObject):
         self._selected_monitor_index: int = self.service.settings.monitor_index
         self._is_third_screen_ready: bool = False
         self._is_virtual_display_active: bool = False
+        self._is_virtual_display_installed: bool = False
         self._is_portrait: bool = False
         self._was_running: bool = False
         self._manual_stopping: bool = False
@@ -111,6 +112,10 @@ class ControllerViewModel(QObject):
     @Property(bool, notify=topologyChanged)
     def isVirtualDisplayActive(self) -> bool:
         return self._is_virtual_display_active
+
+    @Property(bool, notify=topologyChanged)
+    def isVirtualDisplayInstalled(self) -> bool:
+        return self._is_virtual_display_installed
 
     @Property(bool, notify=topologyChanged)
     def isPortrait(self) -> bool:
@@ -179,6 +184,7 @@ class ControllerViewModel(QObject):
         self._selected_monitor_index = snap.selected_monitor.index
         self._is_third_screen_ready = snap.is_third_screen_ready
         self._is_virtual_display_active = snap.is_virtual_display_active
+        self._is_virtual_display_installed = snap.is_virtual_display_installed
         self._is_portrait = snap.is_portrait
 
         items: list[dict[str, object]] = []
@@ -306,23 +312,29 @@ class ControllerViewModel(QObject):
             def _stop_job() -> tuple[bool, str]:
                 self.service.stop_streaming(disable_virtual_display=True)
                 self.service.remove_usb_tunnel()
-                return True, "Yayın durduruldu ve 3. sanal ekran kapatıldı."
+                self.service.stop_adb_server()
+                return True, "Yayın durduruldu, sanal ekran ve ADB sunucusu kapatıldı."
 
             self._start_worker("stream_stop", _stop_job)
             return
 
         self._manual_stopping = False
-        self._status_text = "Yayın sunucusu başlatılıyor..."
+        self._status_text = "USB tablet kontrol ediliyor ve yayın hazırlanıyor..."
         self.statusChanged.emit()
 
         def _job() -> tuple[bool, str]:
+            tunnel_res = self.service.setup_usb_tunnel()
+            if not tunnel_res.success:
+                self.service.stop_adb_server()
+                return (
+                    False,
+                    f"{tunnel_res.message} :: Tablet USB üzerinden bağlı olmadığı için yayın ve sanal ekran başlatılmadı.",
+                )
             if not self.service.get_topology().is_third_screen_ready and not self.service.is_virtual_display_active():
                 self.service.ensure_virtual_display()
             self.service.select_virtual_display_if_active()
-            tunnel_res = self.service.setup_usb_tunnel()
             url = self.service.start_streaming()
-            if tunnel_res.success:
-                self.service.open_on_tablet(serial=tunnel_res.device_serial)
+            self.service.open_on_tablet(serial=tunnel_res.device_serial)
             return True, f"{tunnel_res.message} :: Yayın Aktif! Tablette otomatik açıldı: {url}"
 
         self._start_worker("stream", _job)
@@ -356,9 +368,10 @@ class ControllerViewModel(QObject):
                 worker.wait(1500)
         if self.service.is_running:
             self.service.stop_streaming(disable_virtual_display=True)
-        elif self.service.is_virtual_display_active():
+        elif self.service.is_virtual_display_active() or self.service.is_virtual_display_installed():
             self.service.remove_virtual_display()
         self.service.remove_usb_tunnel()
+        self.service.stop_adb_server()
 
 
 class ControllerWindow:
@@ -385,7 +398,8 @@ class ControllerWindow:
         self._timer = QTimer()
         self._timer.setInterval(1000)
         self._timer.timeout.connect(self.view_model._update_live_metrics)
-        self._timer.start()
+        self.view_model.statusChanged.connect(self._sync_metrics_timer)
+        self._sync_metrics_timer()
 
         self.app.aboutToQuit.connect(self._on_quit)
         self.engine.load(QUrl.fromLocalFile(str(qml_file_path())))
@@ -415,6 +429,14 @@ class ControllerWindow:
         window.show()
         window.raise_()
         window.requestActivate()
+
+    def _sync_metrics_timer(self) -> None:
+        """Boşta gereksiz 1 sn ekran taramasını önlemek için zamanlayıcıyı yalnızca yayın aktifken çalıştırır."""
+        if self.service.is_running:
+            if not self._timer.isActive():
+                self._timer.start()
+        elif self._timer.isActive():
+            self._timer.stop()
 
     def _on_quit(self) -> None:
         self._timer.stop()
